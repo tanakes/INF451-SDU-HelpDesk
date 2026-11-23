@@ -245,18 +245,31 @@ def _slugify(text: str) -> str:
     return slug[:80] or "fact"
 
 
-def create_advisor_kb_fact(fact_text: str, title_hint: str | None = None) -> tuple[bool, str]:
-    """Create a KB document from plain language fact text in advisor_defined/.
+def create_advisor_kb_fact(fact_text: str, title_hint: str | None = None,
+                           relative_path: str | None = None) -> tuple[bool, str]:
+    """Create a KB document from plain language fact text.
 
-    Generates proper YAML front-matter so the doc integrates with existing
-    retrieval. Returns (success, relative_path).
+    If relative_path is provided, saves there (must end in .md, inside KB_DIR).
+    Otherwise saves to advisor_defined/ with slug from title.
+    Generates proper YAML front-matter so the doc integrates with retrieval.
+    Returns (success, relative_path).
     """
     if not fact_text or not fact_text.strip():
         return False, "Empty fact text."
     fact_text = fact_text.strip()
     title = (title_hint or fact_text.split(".")[0])[:100].strip()
-    slug = _slugify(title_hint or fact_text)
-    rel_path = f"{ADVISOR_DEFINED_DIR}/{slug}.md"
+
+    if relative_path:
+        rel_path = relative_path.strip().replace("\\", "/")
+        if not rel_path.endswith(".md"):
+            rel_path += ".md"
+        # Normalize: strip leading knowledge_base/ if present
+        if rel_path.lower().startswith("knowledge_base/"):
+            rel_path = rel_path[len("knowledge_base/"):]
+    else:
+        slug = _slugify(title_hint or fact_text)
+        rel_path = f"{ADVISOR_DEFINED_DIR}/{slug}.md"
+
     abs_path = resolve_kb_path(rel_path)
     if not os.path.abspath(abs_path).startswith(os.path.abspath(KB_DIR) + os.sep) and \
        os.path.abspath(abs_path) != os.path.abspath(KB_DIR):
@@ -265,10 +278,11 @@ def create_advisor_kb_fact(fact_text: str, title_hint: str | None = None) -> tup
     # Extract simple keywords from title and first sentence
     words = re.findall(r"[a-zA-Zа-яА-ЯёЁ]{3,}", (title_hint + " " + fact_text).lower())
     keywords = sorted(set(w for w in words if len(w) >= 3))[:8]
+    category = os.path.dirname(rel_path).replace("/", "_") or "advisor_defined"
     content = (
         f"---\n"
         f"title: \"{title}\"\n"
-        f"category: advisor_defined\n"
+        f"category: {category}\n"
         f"menu_title: \"{title}\"\n"
         f"menu_number: null\n"
         f"keywords: {keywords}\n"

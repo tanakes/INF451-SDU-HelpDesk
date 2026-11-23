@@ -57,6 +57,7 @@ from db import (
     has_rated,
     get_ratings,
     get_rating_summary,
+    get_rating_details,
 )
 
 app = FastAPI(title="SDU Help Desk Bot")
@@ -143,10 +144,9 @@ def _startup():
                 {"command": "summary", "description": "Show query analytics (staff only)"},
                 {"command": "rate", "description": "Rate the last bot answer (up/down)"},
                 {"command": "kb_edit", "description": "Edit a KB document (advisor only)"},
-                {"command": "kb_add", "description": "Add a new KB document (advisor only)"},
+                {"command": "kb_add", "description": "Add a new KB document/fact (advisor only)"},
                 {"command": "kb_remove", "description": "Remove a KB document (advisor only)"},
                 {"command": "kb_list", "description": "List KB documents (advisor only)"},
-                {"command": "kb_fact", "description": "Add a plain-language KB fact (advisor only)"},
                 {"command": "ratings", "description": "Show feedback ratings (staff only)"},
                 {"command": "help", "description": "Show help information"},
             ]
@@ -866,73 +866,45 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             return Response(status_code=200)
 
         # US-11: /kb_add <path> — advisor adds a new KB document
+        # US-11: /kb_add <title> | <content> | [path] — advisor adds a KB fact/doc.
+        # If path omitted, saves to advisor_defined/ with slug from title.
         if command == "/kb_add":
             if not _is_advisor(chat_id):
                 reply = "🔒 Access Restricted: KB editing is only available to authorized advisors."
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, "/kb_add", reply)
                 return Response(status_code=200)
-            parts = text.split(None, 1)
+            parts = text.split("|", 2)
             if len(parts) < 2:
-                reply = "Usage: /kb_add <relative_path>\nExample: /kb_add knowledge_base/campus_services/new_faq.md"
+                reply = (
+                    "Usage: /kb_add <title> | <content> | [path]\n"
+                    "Example: /kb_add You cannot change your advisor group | Students cannot change their assigned advisor group.\n"
+                    "Example with path: /kb_add Library hours | Open 24/7 during exams | knowledge_base/campus_services/library.md"
+                )
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, "/kb_add", reply)
                 return Response(status_code=200)
-            rel_path = parts[1].strip()
-            abs_path = resolve_kb_path(rel_path)
-            if os.path.exists(abs_path):
-                reply = f"KB document already exists: {rel_path}\nUse /kb-edit to modify it."
+            title_hint = parts[0].strip()
+            fact_text = parts[1].strip()
+            rel_path = parts[2].strip() if len(parts) > 2 else None
+            if not title_hint or not fact_text:
+                reply = "Both title and content are required. Usage: /kb_add <title> | <content> | [path]"
                 _send_message(chat_id, reply)
-                _save_session_transcript(session_id, sender, "/kb-add", reply)
+                _save_session_transcript(session_id, sender, "/kb_add", reply)
                 return Response(status_code=200)
-            set_user_state(chat_id, {"awaiting_kb_add": rel_path})
-            reply = (
-                f"Ready to create: {rel_path}\n"
-                "Send the full document content (markdown with YAML front-matter).\n"
-                "Send /cancel to abort."
-            )
+            success, msg = create_advisor_kb_fact(fact_text, title_hint=title_hint, relative_path=rel_path)
+            if success:
+                n_docs = reload_docs()
+                reply = (
+                    f"✅ KB document created: {msg}\n"
+                    f"Knowledge base reloaded ({n_docs} documents). Changes are live immediately."
+                )
+            else:
+                reply = f"❌ Failed to create KB document: {msg}"
             result = _send_message(chat_id, reply)
             if not result["success"]:
                 print(f"SEND_FAILED: {result['error']}")
             _save_session_transcript(session_id, sender, "/kb_add", reply)
-            return Response(status_code=200)
-
-        # US-11: /kb_fact <title> | <content> — advisor adds a plain-language fact (saved to advisor_defined/)
-        if command == "/kb_fact":
-            if not _is_advisor(chat_id):
-                reply = "🔒 Access Restricted: KB editing is only available to authorized advisors."
-                _send_message(chat_id, reply)
-                _save_session_transcript(session_id, sender, "/kb_fact", reply)
-                return Response(status_code=200)
-            parts = text.split("|", 1)
-            if len(parts) < 2:
-                reply = (
-                    "Usage: /kb_fact <title> | <content>\n"
-                    "Example: /kb_fact You cannot change your advisor group | Students cannot change their assigned advisor group. Groups are assigned at enrollment and stay fixed for the degree program."
-                )
-                _send_message(chat_id, reply)
-                _save_session_transcript(session_id, sender, "/kb_fact", reply)
-                return Response(status_code=200)
-            title_hint = parts[0].strip()
-            fact_text = parts[1].strip()
-            if not title_hint or not fact_text:
-                reply = "Both title and content are required. Usage: /kb_fact <title> | <content>"
-                _send_message(chat_id, reply)
-                _save_session_transcript(session_id, sender, "/kb_fact", reply)
-                return Response(status_code=200)
-            success, msg = create_advisor_kb_fact(fact_text, title_hint=title_hint)
-            if success:
-                n_docs = reload_docs()
-                reply = (
-                    f"✅ KB fact created: {msg}\n"
-                    f"Knowledge base reloaded ({n_docs} documents). Changes are live immediately."
-                )
-            else:
-                reply = f"❌ Failed to create KB fact: {msg}"
-            result = _send_message(chat_id, reply)
-            if not result["success"]:
-                print(f"SEND_FAILED: {result['error']}")
-            _save_session_transcript(session_id, sender, "/kb_fact", reply)
             return Response(status_code=200)
 
         # US-11: /kb_list — list available KB documents (advisor only)
@@ -999,13 +971,26 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             up = stats.get("up", 0)
             down = stats.get("down", 0)
             pct = (up / total * 100) if total > 0 else 0
+
+            details = get_rating_details(limit=10)
+            detail_lines = []
+            for d in details:
+                emoji = "👍" if d["rating"] == "up" else "👎"
+                q = d["question"].replace("\n", " ")[:80]
+                detail_lines.append(f"{emoji} \"{q}\"")
+
             reply = (
                 "📊 Student Feedback Summary\n\n"
                 f"Total ratings: {total}\n"
                 f"👍 Helpful: {up}\n"
                 f"👎 Not helpful: {down}\n"
-                f"Positive rate: {pct:.0f}%"
+                f"Positive rate: {pct:.0f}%\n"
             )
+            if detail_lines:
+                reply += "\nRecent ratings:\n" + "\n".join(detail_lines)
+            else:
+                reply += "\nNo ratings yet."
+
             result = _send_message(chat_id, reply)
             if not result["success"]:
                 print(f"SEND_FAILED: {result['error']}")

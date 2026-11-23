@@ -574,3 +574,21 @@ def get_rating_summary() -> dict:
     up = sum(1 for r in rows if r.get("rating") == "up")
     down = sum(1 for r in rows if r.get("rating") == "down")
     return {"total": total, "up": up, "down": down}
+
+
+def get_rating_details(limit: int = 10) -> list[dict]:
+    """Return recent rating details (question, answer, rating, timestamp) newest first."""
+    rows = get_ratings()
+    details = []
+    for r in rows[:limit]:
+        q = r.get("question", "")[:120]
+        a = r.get("answer", "")[:120]
+        rating = r.get("rating", "unknown")
+        ts = r.get("timestamp_utc", "")
+        details.append({
+            "question": q,
+            "answer": a,
+            "rating": rating,
+            "timestamp_utc": ts,
+        })
+    return details
