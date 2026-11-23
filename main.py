@@ -1000,12 +1000,81 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             return Response(status_code=200)
 
         # US-12: /ratings — staff view rating statistics
+        # Subcommands:
+        #   /ratings                    - summary with truncated answers
+        #   /ratings full <N>           - show full answer for rating #N
+        #   /ratings reset              - clear all ratings (confirmation required)
         if command == "/ratings":
             if not _is_staff_chat(chat_id):
                 reply = "🔒 Access Restricted: This command is only available inside the authorized staff group."
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, "/ratings", reply)
                 return Response(status_code=200)
+
+            parts = text.split(None, 2)
+            sub = parts[1].strip().lower() if len(parts) > 1 else ""
+
+            # --- /ratings full <N> ---
+            if sub == "full":
+                if len(parts) < 3:
+                    reply = "Usage: /ratings full <N>\nExample: /ratings full 1"
+                    _send_message(chat_id, reply)
+                    _save_session_transcript(session_id, sender, "/ratings full", reply)
+                    return Response(status_code=200)
+                try:
+                    idx = int(parts[2].strip())
+                except ValueError:
+                    reply = "Usage: /ratings full <N>\nExample: /ratings full 1"
+                    _send_message(chat_id, reply)
+                    _save_session_transcript(session_id, sender, "/ratings full", reply)
+                    return Response(status_code=200)
+                details = get_rating_details(limit=10)
+                if idx < 1 or idx > len(details):
+                    reply = f"❌ Invalid rating number. Valid range: 1-{len(details)}"
+                    _send_message(chat_id, reply)
+                    _save_session_transcript(session_id, sender, "/ratings full", reply)
+                    return Response(status_code=200)
+                d = details[idx - 1]
+                emoji = "👍" if d["rating"] == "up" else "👎"
+                q = d["question"].replace("\n", " ")
+                a = d["answer"].replace("\n", " ")
+                fb = d.get("feedback", "")
+                fb_text = f"\n\n💬 Feedback: {fb}" if fb else ""
+                reply = (
+                    f"{emoji} Rating #{idx}\n\n"
+                    f"Q: \"{q}\"\n\n"
+                    f"A: \"{a}\"{fb_text}"
+                )
+                result = _send_message(chat_id, reply)
+                if not result["success"]:
+                    print(f"SEND_FAILED: {result['error']}")
+                _save_session_transcript(session_id, sender, "/ratings full", reply)
+                return Response(status_code=200)
+
+            # --- /ratings reset ---
+            if sub == "reset":
+                state = get_user_state(chat_id)
+                if not state.get("awaiting_ratings_reset_confirm"):
+                    state["awaiting_ratings_reset_confirm"] = True
+                    set_user_state(chat_id, state)
+                    reply = (
+                        "⚠️ Are you sure you want to remove ALL feedback ratings?\n\n"
+                        "This action cannot be undone.\n\n"
+                        "Reply with 'yes' to confirm, or 'no' to cancel."
+                    )
+                    result = _send_message(chat_id, reply)
+                    if not result["success"]:
+                        print(f"SEND_FAILED: {result['error']}")
+                    _save_session_transcript(session_id, sender, "/ratings reset", reply)
+                    return Response(status_code=200)
+                else:
+                    state.pop("awaiting_ratings_reset_confirm", None)
+                    set_user_state(chat_id, state)
+                    if sub_confirmed := text.strip().lower():
+                        pass  # will handle below
+                    # Fall through handled after this block
+
+            # --- /ratings (summary) ---
             stats = get_rating_summary()
             total = stats.get("total", 0)
             up = stats.get("up", 0)
@@ -1014,13 +1083,14 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
 
             details = get_rating_details(limit=10)
             detail_lines = []
-            for d in details:
+            for i, d in enumerate(details, 1):
                 emoji = "👍" if d["rating"] == "up" else "👎"
-                q = d["question"].replace("\n", " ")[:80]
-                a = d["answer"].replace("\n", " ")[:100]
+                q = d["question"].replace("\n", " ")[:70]
+                a = d["answer"].replace("\n", " ")
+                a_short = (a[:90] + "...") if len(a) > 90 else a
                 fb = d.get("feedback", "")
                 fb_text = f"\n      Feedback: {fb}" if fb else ""
-                detail_lines.append(f"{emoji} Q: \"{q}\"\n      A: \"{a}\"{fb_text}")
+                detail_lines.append(f"{emoji} #{i} Q: \"{q}\"\n      A: \"{a_short}\"{fb_text}")
 
             reply = (
                 "📊 Student Feedback Summary\n\n"
@@ -1031,6 +1101,7 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             )
             if detail_lines:
                 reply += "\nRecent ratings:\n" + "\n".join(detail_lines)
+                reply += "\n\n💡 Answers are truncated. Use /ratings full <N> to see the full answer for rating #N."
             else:
                 reply += "\nNo ratings yet."
 
@@ -1039,8 +1110,6 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                 print(f"SEND_FAILED: {result['error']}")
             _save_session_transcript(session_id, sender, "/ratings", reply)
             return Response(status_code=200)
-
-        # US-12: Handle rating feedback follow-up (student replies with text after /rate down without feedback)
         state = get_user_state(chat_id)
         awaiting_feedback = state.get("awaiting_rating_feedback")
         if awaiting_feedback:
@@ -1054,6 +1123,37 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                 reply = "Feedback not recorded (empty message)."
             state.pop("awaiting_rating_feedback", None)
             set_user_state(chat_id, state)
+            result = _send_message(chat_id, reply)
+            if not result["success"]:
+                print(f"SEND_FAILED: {result['error']}")
+            _save_session_transcript(session_id, sender, text, reply)
+            return Response(status_code=200)
+
+        # US-12: Handle /ratings reset confirmation (yes/no)
+        state = get_user_state(chat_id)
+        awaiting_reset = state.get("awaiting_ratings_reset_confirm")
+        if awaiting_reset:
+            confirm = text.strip().lower()
+            if confirm == "yes":
+                if _use_db:
+                    try:
+                        _db_exec("DELETE FROM ratings")
+                    except Exception as exc:
+                        reply = f"❌ Failed to clear ratings: {exc}"
+                        result = _send_message(chat_id, reply)
+                        _save_session_transcript(session_id, sender, text, reply)
+                        return Response(status_code=200)
+                else:
+                    _save("ratings.json", [])
+                state.pop("awaiting_ratings_reset_confirm", None)
+                set_user_state(chat_id, state)
+                reply = "✅ All feedback ratings have been removed."
+            elif confirm == "no":
+                state.pop("awaiting_ratings_reset_confirm", None)
+                set_user_state(chat_id, state)
+                reply = "Ratings reset cancelled."
+            else:
+                reply = "Please reply with 'yes' to confirm or 'no' to cancel."
             result = _send_message(chat_id, reply)
             if not result["success"]:
                 print(f"SEND_FAILED: {result['error']}")
@@ -1208,6 +1308,11 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             reply = _re.sub(r"(?m)^\s*Source:\s*.+$", "", reply, flags=_re.IGNORECASE)
             reply = _re.sub(r"(?m)^\s*📖\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
             reply = _re.sub(r"(?m)^\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
+            # Remove claims of "official" status when source is advisor-defined (not official policy)
+            reply = _re.sub(r"(?i)\baccording to official (?:sdu |university )?(?:policy|regulations?)\b", "according to advisors", reply)
+            reply = _re.sub(r"(?i)\bthe official (?:sdu |university )?(?:policy|regulations?)\b", "advisors", reply)
+            reply = _re.sub(r"(?i)\bofficial sdu policy\b", "advisors", reply)
+            reply = _re.sub(r"(?i)\bofficial university regulations\b", "advisors", reply)
             # Add proper source line with "advisors" label
             reply = reply.rstrip() + "\n\nSource: advisors"
         else:

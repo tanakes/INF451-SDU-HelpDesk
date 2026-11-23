@@ -146,19 +146,28 @@ def init_schema() -> None:
             _db_exec(
                 """
                 CREATE TABLE IF NOT EXISTS ratings (
+                    id SERIAL PRIMARY KEY,
                     user_id TEXT,
                     question TEXT,
                     answer TEXT,
                     rating TEXT,
                     feedback TEXT,
-                    timestamp_utc TEXT,
-                    PRIMARY KEY (user_id, question)
+                    timestamp_utc TEXT
                 )
                 """
             )
             # Add feedback column to existing ratings tables if missing
             try:
                 _db_exec("ALTER TABLE ratings ADD COLUMN IF NOT EXISTS feedback TEXT")
+            except Exception:
+                pass
+            # If old table had PRIMARY KEY (user_id, question), drop it to allow multiple ratings
+            try:
+                _db_exec("ALTER TABLE ratings DROP CONSTRAINT IF EXISTS ratings_pkey")
+            except Exception:
+                pass
+            try:
+                _db_exec("ALTER TABLE ratings ADD COLUMN IF NOT EXISTS id SERIAL PRIMARY KEY")
             except Exception:
                 pass
             return
@@ -517,8 +526,6 @@ def save_rating(user_id: str, question: str, answer: str, rating: str, timestamp
                 """
                 INSERT INTO ratings (user_id, question, answer, rating, feedback, timestamp_utc)
                 VALUES (%s,%s,%s,%s,%s,%s)
-                ON CONFLICT (user_id, question) DO UPDATE SET
-                    answer=EXCLUDED.answer, rating=EXCLUDED.rating, feedback=EXCLUDED.feedback, timestamp_utc=EXCLUDED.timestamp_utc
                 """,
                 (str(user_id), question[:200], answer[:500], rating, feedback[:500], timestamp_utc),
             )
