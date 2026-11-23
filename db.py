@@ -150,11 +150,17 @@ def init_schema() -> None:
                     question TEXT,
                     answer TEXT,
                     rating TEXT,
+                    feedback TEXT,
                     timestamp_utc TEXT,
                     PRIMARY KEY (user_id, question)
                 )
                 """
             )
+            # Add feedback column to existing ratings tables if missing
+            try:
+                _db_exec("ALTER TABLE ratings ADD COLUMN IF NOT EXISTS feedback TEXT")
+            except Exception:
+                pass
             return
         except Exception:
             pass
@@ -503,18 +509,18 @@ def start_new_session(chat_id: str) -> str:
 # ---------------------------------------------------------------------------
 # US-12: Student Feedback & Rating
 # ---------------------------------------------------------------------------
-def save_rating(user_id: str, question: str, answer: str, rating: str, timestamp_utc: str):
+def save_rating(user_id: str, question: str, answer: str, rating: str, timestamp_utc: str, feedback: str = ""):
     """Save a student rating for a bot answer. rating is 'up' or 'down'."""
     if _use_db:
         try:
             _db_exec(
                 """
-                INSERT INTO ratings (user_id, question, answer, rating, timestamp_utc)
-                VALUES (%s,%s,%s,%s,%s)
+                INSERT INTO ratings (user_id, question, answer, rating, feedback, timestamp_utc)
+                VALUES (%s,%s,%s,%s,%s,%s)
                 ON CONFLICT (user_id, question) DO UPDATE SET
-                    answer=EXCLUDED.answer, rating=EXCLUDED.rating, timestamp_utc=EXCLUDED.timestamp_utc
+                    answer=EXCLUDED.answer, rating=EXCLUDED.rating, feedback=EXCLUDED.feedback, timestamp_utc=EXCLUDED.timestamp_utc
                 """,
-                (str(user_id), question[:200], answer[:500], rating, timestamp_utc),
+                (str(user_id), question[:200], answer[:500], rating, feedback[:500], timestamp_utc),
             )
             return
         except Exception:
@@ -526,6 +532,7 @@ def save_rating(user_id: str, question: str, answer: str, rating: str, timestamp
         "question": question[:200],
         "answer": answer[:500],
         "rating": rating,
+        "feedback": feedback[:500],
         "timestamp_utc": timestamp_utc,
     })
     _save("ratings.json", rows)
@@ -555,11 +562,11 @@ def get_ratings() -> list[dict]:
     if _use_db:
         try:
             rows = _db_exec(
-                "SELECT user_id, question, answer, rating, timestamp_utc FROM ratings ORDER BY timestamp_utc DESC",
+                "SELECT user_id, question, answer, rating, feedback, timestamp_utc FROM ratings ORDER BY timestamp_utc DESC",
                 fetch="all",
             ) or []
             return [{
-                "user_id": r[0], "question": r[1], "answer": r[2], "rating": r[3], "timestamp_utc": r[4],
+                "user_id": r[0], "question": r[1], "answer": r[2], "rating": r[3], "feedback": r[4] or "", "timestamp_utc": r[5],
             } for r in rows]
         except Exception:
             pass
@@ -577,18 +584,20 @@ def get_rating_summary() -> dict:
 
 
 def get_rating_details(limit: int = 10) -> list[dict]:
-    """Return recent rating details (question, answer, rating, timestamp) newest first."""
+    """Return recent rating details (question, answer, rating, feedback, timestamp) newest first."""
     rows = get_ratings()
     details = []
     for r in rows[:limit]:
         q = r.get("question", "")[:120]
         a = r.get("answer", "")[:120]
         rating = r.get("rating", "unknown")
+        feedback = r.get("feedback", "")
         ts = r.get("timestamp_utc", "")
         details.append({
             "question": q,
             "answer": a,
             "rating": rating,
+            "feedback": feedback,
             "timestamp_utc": ts,
         })
     return details

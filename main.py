@@ -928,15 +928,53 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             _save_session_transcript(session_id, sender, "/kb_list", reply)
             return Response(status_code=200)
 
-        # US-12: /rate up|down — student rates the last bot answer
-        if command == "/rate":
+        # US-11: /kb_read <path> — advisor reads a KB document
+        if command == "/kb_read":
+            if not _is_advisor(chat_id):
+                reply = "🔒 Access Restricted: KB reading is only available to authorized advisors."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/kb_read", reply)
+                return Response(status_code=200)
             parts = text.split(None, 1)
+            if len(parts) < 2:
+                reply = (
+                    "Usage: /kb_read <relative_path>\n"
+                    "Example: /kb_read knowledge_base/advisor_defined/kb-add-changing-advisor-group.md"
+                )
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/kb_read", reply)
+                return Response(status_code=200)
+            rel_path = parts[1].strip()
+            abs_path = resolve_kb_path(rel_path)
+            if not os.path.exists(abs_path):
+                reply = f"KB document not found: {rel_path}"
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/kb_read", reply)
+                return Response(status_code=200)
+            try:
+                with open(abs_path, "r", encoding="utf-8") as fh:
+                    content = fh.read()
+                if len(content) > 3500:
+                    content = content[:3500] + "\n\n... (truncated)"
+                reply = f"📄 {rel_path}\n\n{content}"
+            except Exception as exc:
+                reply = f"❌ Failed to read KB document: {exc}"
+            result = _send_message(chat_id, reply)
+            if not result["success"]:
+                print(f"SEND_FAILED: {result['error']}")
+            _save_session_transcript(session_id, sender, "/kb_read", reply)
+            return Response(status_code=200)
+
+        # US-12: /rate up|down [feedback] — student rates the last bot answer
+        if command == "/rate":
+            parts = text.split(None, 2)
             if len(parts) < 2 or parts[1].strip().lower() not in ("up", "down"):
-                reply = "Usage: /rate up  or  /rate down"
+                reply = "Usage: /rate up  or  /rate down [optional feedback]\nExample: /rate down the answer was inaccurate"
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, "/rate", reply)
                 return Response(status_code=200)
             rating = parts[1].strip().lower()
+            feedback = parts[2].strip() if len(parts) > 2 else ""
             state = get_user_state(chat_id)
             last_q = state.get("last_bot_question", "")
             last_a = state.get("last_bot_answer", "")
@@ -950,9 +988,14 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, "/rate", reply)
                 return Response(status_code=200)
-            save_rating(chat_id, last_q, last_a, rating, now)
+            save_rating(chat_id, last_q, last_a, rating, now, feedback)
             emoji = "👍" if rating == "up" else "👎"
             reply = f"{emoji} Thank you for your feedback!"
+            if rating == "down" and not feedback:
+                state = get_user_state(chat_id)
+                state["awaiting_rating_feedback"] = {"question": last_q, "answer": last_a}
+                set_user_state(chat_id, state)
+                reply += "\n\n💡 Optional: reply with why you didn't like this answer (e.g. 'inaccurate', 'outdated', 'unclear'). I'll record your feedback."
             result = _send_message(chat_id, reply)
             if not result["success"]:
                 print(f"SEND_FAILED: {result['error']}")
@@ -977,7 +1020,10 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             for d in details:
                 emoji = "👍" if d["rating"] == "up" else "👎"
                 q = d["question"].replace("\n", " ")[:80]
-                detail_lines.append(f"{emoji} \"{q}\"")
+                a = d["answer"].replace("\n", " ")[:100]
+                fb = d.get("feedback", "")
+                fb_text = f"\n      Feedback: {fb}" if fb else ""
+                detail_lines.append(f"{emoji} Q: \"{q}\"\n      A: \"{a}\"{fb_text}")
 
             reply = (
                 "📊 Student Feedback Summary\n\n"
@@ -995,6 +1041,26 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             if not result["success"]:
                 print(f"SEND_FAILED: {result['error']}")
             _save_session_transcript(session_id, sender, "/ratings", reply)
+            return Response(status_code=200)
+
+        # US-12: Handle rating feedback follow-up (student replies with text after /rate down without feedback)
+        state = get_user_state(chat_id)
+        awaiting_feedback = state.get("awaiting_rating_feedback")
+        if awaiting_feedback:
+            last_q = awaiting_feedback.get("question", "")
+            last_a = awaiting_feedback.get("answer", "")
+            feedback_text = text.strip()
+            if feedback_text:
+                save_rating(chat_id, last_q, last_a, "down", now, feedback_text)
+                reply = f"📝 Feedback recorded: \"{feedback_text}\""
+            else:
+                reply = "Feedback not recorded (empty message)."
+            state.pop("awaiting_rating_feedback", None)
+            set_user_state(chat_id, state)
+            result = _send_message(chat_id, reply)
+            if not result["success"]:
+                print(f"SEND_FAILED: {result['error']}")
+            _save_session_transcript(session_id, sender, text, reply)
             return Response(status_code=200)
 
         # US-11 state handlers for KB document content submission
@@ -1137,6 +1203,24 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             reply = location_reply
         else:
             reply = await answer(text, NVIDIA_API_KEY, profile=profile)
+
+        # Preserve actual source_label from KB docs (LLM may override with "Student Community Guide")
+        if kb_docs:
+            actual_source = None
+            for doc in kb_docs:
+                label = getattr(doc, "source_label", None) or ""
+                label = label.strip()
+                if label and label.lower().endswith(".md") == False and "knowledge_base" not in label.replace("\\", "/"):
+                    actual_source = label
+                    break
+            if actual_source:
+                import re as _re
+                reply = _re.sub(
+                    r"(?m)^\s*Source:\s*.+$",
+                    f"Source: {actual_source}",
+                    reply,
+                    flags=_re.IGNORECASE,
+                )
 
         base_dir = os.path.dirname(os.path.abspath(__file__))
 
