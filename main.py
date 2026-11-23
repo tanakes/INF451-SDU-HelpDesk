@@ -1102,7 +1102,8 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             )
             if detail_lines:
                 reply += "\nRecent ratings:\n" + "\n".join(detail_lines)
-                reply += "\n\n💡 Answers are truncated. Use /ratings full <N> to see the full answer for rating #N."
+                reply += "\n\n💡 Answers are truncated. Use /ratings full <N> to see the full answer."
+                reply += "\n💡 Use /ratings reset to clear all ratings (confirmation required)."
             else:
                 reply += "\nNo ratings yet."
 
