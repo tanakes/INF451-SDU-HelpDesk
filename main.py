@@ -1069,11 +1069,31 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                     _save_session_transcript(session_id, sender, "/ratings reset", reply)
                     return Response(status_code=200)
                 else:
+                    # User is confirming yes/no
+                    confirm = text.strip().lower()
                     state.pop("awaiting_ratings_reset_confirm", None)
                     set_user_state(chat_id, state)
-                    if sub_confirmed := text.strip().lower():
-                        pass  # will handle below
-                    # Fall through handled after this block
+                    if confirm == "yes":
+                        if _use_db:
+                            try:
+                                _db_exec("DELETE FROM ratings")
+                            except Exception as exc:
+                                reply = f"❌ Failed to clear ratings: {exc}"
+                                _send_message(chat_id, reply)
+                                _save_session_transcript(session_id, sender, text, reply)
+                                return Response(status_code=200)
+                        else:
+                            _save("ratings.json", [])
+                        reply = "✅ All feedback ratings have been removed."
+                    elif confirm == "no":
+                        reply = "Ratings reset cancelled."
+                    else:
+                        reply = "Please reply with 'yes' to confirm or 'no' to cancel."
+                    result = _send_message(chat_id, reply)
+                    if not result["success"]:
+                        print(f"SEND_FAILED: {result['error']}")
+                    _save_session_transcript(session_id, sender, text, reply)
+                    return Response(status_code=200)
 
             # --- /ratings (summary) ---
             stats = get_rating_summary()
