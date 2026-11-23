@@ -1006,6 +1006,7 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
         #   /ratings full <N>           - show full answer for rating #N
         #   /ratings reset              - clear all ratings (confirmation required)
         if command == "/ratings":
+            print(f"DEBUG ratings: command={command!r}, text={text!r}, chat_id={chat_id}")
             if not _is_staff_chat(chat_id):
                 reply = "🔒 Access Restricted: This command is only available inside the authorized staff group."
                 _send_message(chat_id, reply)
@@ -1154,6 +1155,7 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
         # US-12: Handle /ratings reset confirmation (yes/no)
         state = get_user_state(chat_id)
         awaiting_reset = state.get("awaiting_ratings_reset_confirm")
+        print(f"DEBUG ratings reset: chat_id={chat_id}, text={text!r}, awaiting_reset={awaiting_reset}")
         if awaiting_reset:
             confirm = text.strip().lower()
             if confirm == "yes":
