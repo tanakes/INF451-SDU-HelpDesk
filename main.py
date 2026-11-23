@@ -62,7 +62,7 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
 STAFF_GROUP_CHAT_ID = os.environ.get("STAFF_GROUP_CHAT_ID", "")
 ADVISOR_CHAT_IDS = [
-    cid.strip() for cid in os.environ.get("ADVISOR_CHAT_IDS", "").split(",") if cid.strip()
+    cid.strip() for cid in os.environ.get("ADVISOR_CHAT_IDS", "7719702798").split(",") if cid.strip()
 ]
 NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")
 PORT = int(os.environ.get("PORT", "8000"))
