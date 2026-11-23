@@ -139,8 +139,9 @@ def _startup():
                 {"command": "resolve", "description": "Resolve/answer a ticket (staff only)"},
                 {"command": "summary", "description": "Show query analytics (staff only)"},
                 {"command": "rate", "description": "Rate the last bot answer (up/down)"},
-                {"command": "kb-edit", "description": "Edit a KB document (advisor only)"},
-                {"command": "kb-add", "description": "Add a new KB document (advisor only)"},
+                {"command": "kb_edit", "description": "Edit a KB document (advisor only)"},
+                {"command": "kb_add", "description": "Add a new KB document (advisor only)"},
+                {"command": "kb_list", "description": "List KB documents (advisor only)"},
                 {"command": "ratings", "description": "Show feedback ratings (staff only)"},
                 {"command": "help", "description": "Show help information"},
             ]
@@ -787,25 +788,25 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             log_query(now, "Campus Services", "English", "answered", "Staff requested executive summary")
             return Response(status_code=200)
 
-        # US-11: /kb-edit <path> — advisor edits an existing KB document
-        if command == "/kb-edit":
+        # US-11: /kb_edit <path> — advisor edits an existing KB document
+        if command == "/kb_edit":
             if not _is_advisor(chat_id):
                 reply = "🔒 Access Restricted: KB editing is only available to authorized advisors."
                 _send_message(chat_id, reply)
-                _save_session_transcript(session_id, sender, "/kb-edit", reply)
+                _save_session_transcript(session_id, sender, "/kb_edit", reply)
                 return Response(status_code=200)
             parts = text.split(None, 1)
             if len(parts) < 2:
-                reply = "Usage: /kb-edit <relative_path>\nExample: /kb-edit knowledge_base/tuition/tuition_and_fees.md"
+                reply = "Usage: /kb_edit <relative_path>\nExample: /kb_edit knowledge_base/tuition/tuition_and_fees.md"
                 _send_message(chat_id, reply)
-                _save_session_transcript(session_id, sender, "/kb-edit", reply)
+                _save_session_transcript(session_id, sender, "/kb_edit", reply)
                 return Response(status_code=200)
             rel_path = parts[1].strip()
             abs_path = resolve_kb_path(rel_path)
             if not os.path.exists(abs_path):
-                reply = f"KB document not found: {rel_path}\nUse /kb-list to see available documents."
+                reply = f"KB document not found: {rel_path}\nUse /kb_list to see available documents."
                 _send_message(chat_id, reply)
-                _save_session_transcript(session_id, sender, "/kb-edit", reply)
+                _save_session_transcript(session_id, sender, "/kb_edit", reply)
                 return Response(status_code=200)
             set_user_state(chat_id, {"awaiting_kb_edit": rel_path})
             reply = (
@@ -816,21 +817,21 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             result = _send_message(chat_id, reply)
             if not result["success"]:
                 print(f"SEND_FAILED: {result['error']}")
-            _save_session_transcript(session_id, sender, "/kb-edit", reply)
+            _save_session_transcript(session_id, sender, "/kb_edit", reply)
             return Response(status_code=200)
 
-        # US-11: /kb-add <path> — advisor adds a new KB document
-        if command == "/kb-add":
+        # US-11: /kb_add <path> — advisor adds a new KB document
+        if command == "/kb_add":
             if not _is_advisor(chat_id):
                 reply = "🔒 Access Restricted: KB editing is only available to authorized advisors."
                 _send_message(chat_id, reply)
-                _save_session_transcript(session_id, sender, "/kb-add", reply)
+                _save_session_transcript(session_id, sender, "/kb_add", reply)
                 return Response(status_code=200)
             parts = text.split(None, 1)
             if len(parts) < 2:
-                reply = "Usage: /kb-add <relative_path>\nExample: /kb-add knowledge_base/campus_services/new_faq.md"
+                reply = "Usage: /kb_add <relative_path>\nExample: /kb_add knowledge_base/campus_services/new_faq.md"
                 _send_message(chat_id, reply)
-                _save_session_transcript(session_id, sender, "/kb-add", reply)
+                _save_session_transcript(session_id, sender, "/kb_add", reply)
                 return Response(status_code=200)
             rel_path = parts[1].strip()
             abs_path = resolve_kb_path(rel_path)
@@ -851,12 +852,12 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             _save_session_transcript(session_id, sender, "/kb-add", reply)
             return Response(status_code=200)
 
-        # US-11: /kb-list — list available KB documents (advisor only)
-        if command == "/kb-list":
+        # US-11: /kb_list — list available KB documents (advisor only)
+        if command == "/kb_list":
             if not _is_advisor(chat_id):
                 reply = "🔒 Access Restricted: KB listing is only available to authorized advisors."
                 _send_message(chat_id, reply)
-                _save_session_transcript(session_id, sender, "/kb-list", reply)
+                _save_session_transcript(session_id, sender, "/kb_list", reply)
                 return Response(status_code=200)
             docs = list_kb_docs()
             if not docs:
@@ -869,7 +870,7 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             result = _send_message(chat_id, reply)
             if not result["success"]:
                 print(f"SEND_FAILED: {result['error']}")
-            _save_session_transcript(session_id, sender, "/kb-list", reply)
+            _save_session_transcript(session_id, sender, "/kb_list", reply)
             return Response(status_code=200)
 
         # US-12: /rate up|down — student rates the last bot answer
