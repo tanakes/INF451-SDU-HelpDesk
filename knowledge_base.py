@@ -244,13 +244,16 @@ def create_advisor_kb_fact(fact_text: str, title_hint: str | None = None) -> tup
        os.path.abspath(abs_path) != os.path.abspath(KB_DIR):
         return False, "Unsafe path."
     os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+    # Extract simple keywords from title and first sentence
+    words = re.findall(r"[a-zA-Zа-яА-ЯёЁ]{3,}", (title_hint + " " + fact_text).lower())
+    keywords = sorted(set(w for w in words if len(w) >= 3))[:8]
     content = (
         f"---\n"
         f"title: \"{title}\"\n"
         f"category: advisor_defined\n"
         f"menu_title: \"{title}\"\n"
         f"menu_number: null\n"
-        f"keywords: []\n"
+        f"keywords: {keywords}\n"
         f"menu_summary: \"Advisor-defined fact: {title}\"\n"
         f"source_label: \"Advisor-defined\"\n"
         f"---\n\n"
