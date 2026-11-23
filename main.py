@@ -854,30 +854,38 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             _save_session_transcript(session_id, sender, "/kb_add", reply)
             return Response(status_code=200)
 
-        # US-11: /kb_fact <title> — advisor adds a plain-language fact (saved to advisor_defined/)
+        # US-11: /kb_fact <title> | <content> — advisor adds a plain-language fact (saved to advisor_defined/)
         if command == "/kb_fact":
             if not _is_advisor(chat_id):
                 reply = "🔒 Access Restricted: KB editing is only available to authorized advisors."
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, "/kb_fact", reply)
                 return Response(status_code=200)
-            parts = text.split(None, 1)
+            parts = text.split("|", 1)
             if len(parts) < 2:
                 reply = (
-                    "Usage: /kb_fact <title>\n"
-                    "Example: /kb_fact You cannot change your advisor group\n"
-                    "Then send the fact text in your next message."
+                    "Usage: /kb_fact <title> | <content>\n"
+                    "Example: /kb_fact You cannot change your advisor group | Students cannot change their assigned advisor group. Groups are assigned at enrollment and stay fixed for the degree program."
                 )
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, "/kb_fact", reply)
                 return Response(status_code=200)
-            title_hint = parts[1].strip()
-            set_user_state(chat_id, {"awaiting_kb_fact": title_hint})
-            reply = (
-                f"Ready to add fact: \"{title_hint}\"\n"
-                "Send the fact text in plain language.\n"
-                "Send /cancel to abort."
-            )
+            title_hint = parts[0].strip()
+            fact_text = parts[1].strip()
+            if not title_hint or not fact_text:
+                reply = "Both title and content are required. Usage: /kb_fact <title> | <content>"
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/kb_fact", reply)
+                return Response(status_code=200)
+            success, msg = create_advisor_kb_fact(fact_text, title_hint=title_hint)
+            if success:
+                n_docs = reload_docs()
+                reply = (
+                    f"✅ KB fact created: {msg}\n"
+                    f"Knowledge base reloaded ({n_docs} documents). Changes are live immediately."
+                )
+            else:
+                reply = f"❌ Failed to create KB fact: {msg}"
             result = _send_message(chat_id, reply)
             if not result["success"]:
                 print(f"SEND_FAILED: {result['error']}")
@@ -959,28 +967,6 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             if not result["success"]:
                 print(f"SEND_FAILED: {result['error']}")
             _save_session_transcript(session_id, sender, "/ratings", reply)
-            return Response(status_code=200)
-
-        state = get_user_state(chat_id)
-        awaiting_fact = state.get("awaiting_kb_fact")
-        print(f"DEBUG awaiting_fact: chat_id={chat_id}, state={state}, awaiting_fact={awaiting_fact}")
-        if awaiting_fact:
-            title_hint = awaiting_fact
-            success, msg = create_advisor_kb_fact(text, title_hint=title_hint)
-            if success:
-                n_docs = reload_docs()
-                state.pop("awaiting_kb_fact", None)
-                set_user_state(chat_id, state)
-                reply = (
-                    f"✅ KB fact created: {msg}\n"
-                    f"Knowledge base reloaded ({n_docs} documents). Changes are live immediately."
-                )
-            else:
-                reply = f"❌ Failed to create KB fact: {msg}"
-            result = _send_message(chat_id, reply)
-            if not result["success"]:
-                print(f"SEND_FAILED: {result['error']}")
-            _save_session_transcript(session_id, sender, text, reply)
             return Response(status_code=200)
 
         # в”Ђв”Ђ US-04: Document dispatch commands в”Ђв”Ђ
