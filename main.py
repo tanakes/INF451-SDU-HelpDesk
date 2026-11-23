@@ -1301,9 +1301,9 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             reply = _re.sub(r"(?m)^\s*📖\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
             reply = _re.sub(r"(?m)^\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
             # Remove claims of "official" status when source is advisor-defined (not official policy)
-            reply = _re.sub(r"(?i)\baccording to official (?:sdu |university )?(?:policy|regulations?)\b", "according to advisors", reply)
-            reply = _re.sub(r"(?i)\bthe official (?:sdu |university )?(?:policy|regulations?)\b", "advisors", reply)
-            reply = _re.sub(r"(?i)\bofficial sdu policy\b", "advisors", reply)
+            reply = _re.sub(r"(?i)\baccording to official (?:sdu |university )?(?:policy|regulations?|knowledge base)\b", "according to advisors", reply)
+            reply = _re.sub(r"(?i)\bthe official (?:sdu |university )?(?:policy|regulations?|knowledge base)\b", "advisors", reply)
+            reply = _re.sub(r"(?i)\bofficial sdu (?:policy|knowledge base)\b", "advisors", reply)
             reply = _re.sub(r"(?i)\bofficial university regulations\b", "advisors", reply)
             # Add proper source line with "advisors" label
             reply = reply.rstrip() + "\n\nSource: advisors"
