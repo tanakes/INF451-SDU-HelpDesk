@@ -37,6 +37,7 @@ from knowledge_base import (
     create_advisor_kb_fact,
 )
 from db import (
+    _db_exec,
     _use_db,
     init_schema,
     log_query,
