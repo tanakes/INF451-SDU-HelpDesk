@@ -963,6 +963,7 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
 
         state = get_user_state(chat_id)
         awaiting_fact = state.get("awaiting_kb_fact")
+        print(f"DEBUG awaiting_fact: chat_id={chat_id}, state={state}, awaiting_fact={awaiting_fact}")
         if awaiting_fact:
             title_hint = awaiting_fact
             success, msg = create_advisor_kb_fact(text, title_hint=title_hint)
