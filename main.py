@@ -359,7 +359,7 @@ def _is_staff_chat(chat_id: str | int) -> bool:
 
 
 def _is_advisor(chat_id: str | int) -> bool:
-    return str(chat_id) in ADVISOR_CHAT_IDS
+    return str(chat_id) in ADVISOR_CHAT_IDS or _is_staff_chat(chat_id)
 
 
 def _parse_profile_text(text: str) -> dict:
