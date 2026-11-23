@@ -961,6 +961,27 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             _save_session_transcript(session_id, sender, "/ratings", reply)
             return Response(status_code=200)
 
+        state = get_user_state(chat_id)
+        awaiting_fact = state.get("awaiting_kb_fact")
+        if awaiting_fact:
+            title_hint = awaiting_fact
+            success, msg = create_advisor_kb_fact(text, title_hint=title_hint)
+            if success:
+                n_docs = reload_docs()
+                state.pop("awaiting_kb_fact", None)
+                set_user_state(chat_id, state)
+                reply = (
+                    f"✅ KB fact created: {msg}\n"
+                    f"Knowledge base reloaded ({n_docs} documents). Changes are live immediately."
+                )
+            else:
+                reply = f"❌ Failed to create KB fact: {msg}"
+            result = _send_message(chat_id, reply)
+            if not result["success"]:
+                print(f"SEND_FAILED: {result['error']}")
+            _save_session_transcript(session_id, sender, text, reply)
+            return Response(status_code=200)
+
         # в”Ђв”Ђ US-04: Document dispatch commands в”Ђв”Ђ
         # Handle requests for specific documents like "send me the campus map"
         doc_keywords = {
@@ -1088,25 +1109,6 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                 )
             else:
                 reply = f"❌ Failed to write KB document: {msg}"
-            result = _send_message(chat_id, reply)
-            if not result["success"]:
-                print(f"SEND_FAILED: {result['error']}")
-            _save_session_transcript(session_id, sender, text, reply)
-            return Response(status_code=200)
-
-        if awaiting_fact:
-            title_hint = awaiting_fact
-            success, msg = create_advisor_kb_fact(text, title_hint=title_hint)
-            if success:
-                n_docs = reload_docs()
-                state.pop("awaiting_kb_fact", None)
-                set_user_state(chat_id, state)
-                reply = (
-                    f"✅ KB fact created: {msg}\n"
-                    f"Knowledge base reloaded ({n_docs} documents). Changes are live immediately."
-                )
-            else:
-                reply = f"❌ Failed to create KB fact: {msg}"
             result = _send_message(chat_id, reply)
             if not result["success"]:
                 print(f"SEND_FAILED: {result['error']}")
