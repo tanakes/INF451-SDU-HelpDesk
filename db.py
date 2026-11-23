@@ -143,6 +143,18 @@ def init_schema() -> None:
                 )
                 """
             )
+            _db_exec(
+                """
+                CREATE TABLE IF NOT EXISTS ratings (
+                    user_id TEXT,
+                    question TEXT,
+                    answer TEXT,
+                    rating TEXT,
+                    timestamp_utc TEXT,
+                    PRIMARY KEY (user_id, question)
+                )
+                """
+            )
             return
         except Exception:
             pass
@@ -486,3 +498,79 @@ def start_new_session(chat_id: str) -> str:
     state.pop("awaiting_advisor_question", None)
     set_user_state(chat_id, state)
     return new_sid
+
+
+# ---------------------------------------------------------------------------
+# US-12: Student Feedback & Rating
+# ---------------------------------------------------------------------------
+def save_rating(user_id: str, question: str, answer: str, rating: str, timestamp_utc: str):
+    """Save a student rating for a bot answer. rating is 'up' or 'down'."""
+    if _use_db:
+        try:
+            _db_exec(
+                """
+                INSERT INTO ratings (user_id, question, answer, rating, timestamp_utc)
+                VALUES (%s,%s,%s,%s,%s)
+                ON CONFLICT (user_id, question) DO UPDATE SET
+                    answer=EXCLUDED.answer, rating=EXCLUDED.rating, timestamp_utc=EXCLUDED.timestamp_utc
+                """,
+                (str(user_id), question[:200], answer[:500], rating, timestamp_utc),
+            )
+            return
+        except Exception:
+            pass
+    rows = _load("ratings.json")
+    rows = [r for r in rows if not (str(r.get("user_id")) == str(user_id) and r.get("question") == question[:200])]
+    rows.append({
+        "user_id": str(user_id),
+        "question": question[:200],
+        "answer": answer[:500],
+        "rating": rating,
+        "timestamp_utc": timestamp_utc,
+    })
+    _save("ratings.json", rows)
+
+
+def has_rated(user_id: str, question: str) -> bool:
+    """Return True if the student already rated this question."""
+    if _use_db:
+        try:
+            row = _db_exec(
+                "SELECT 1 FROM ratings WHERE user_id=%s AND question=%s LIMIT 1",
+                (str(user_id), question[:200]),
+                fetch="one",
+            )
+            return bool(row)
+        except Exception:
+            pass
+    rows = _load("ratings.json")
+    return any(
+        str(r.get("user_id")) == str(user_id) and r.get("question") == question[:200]
+        for r in rows
+    )
+
+
+def get_ratings() -> list[dict]:
+    """Return all ratings, newest first."""
+    if _use_db:
+        try:
+            rows = _db_exec(
+                "SELECT user_id, question, answer, rating, timestamp_utc FROM ratings ORDER BY timestamp_utc DESC",
+                fetch="all",
+            ) or []
+            return [{
+                "user_id": r[0], "question": r[1], "answer": r[2], "rating": r[3], "timestamp_utc": r[4],
+            } for r in rows]
+        except Exception:
+            pass
+    rows = _load("ratings.json")
+    return list(reversed(rows))
+
+
+def get_rating_summary() -> dict:
+    """Return aggregate rating statistics."""
+    rows = get_ratings()
+    total = len(rows)
+    up = sum(1 for r in rows if r.get("rating") == "up")
+    down = sum(1 for r in rows if r.get("rating") == "down")
+    return {"total": total, "up": up, "down": down}

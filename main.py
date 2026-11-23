@@ -26,7 +26,13 @@ from fastapi.responses import FileResponse
 import httpx
 
 from llm import answer
-from knowledge_base import find_relevant_docs, DOCS
+from knowledge_base import (
+    find_relevant_docs,
+    DOCS,
+    write_kb_doc,
+    list_kb_docs,
+    reload_docs,
+)
 from db import (
     init_schema,
     log_query,
@@ -44,6 +50,10 @@ from db import (
     get_current_session_id,
     start_new_session,
     get_query_log_summary,
+    save_rating,
+    has_rated,
+    get_ratings,
+    get_rating_summary,
 )
 
 app = FastAPI(title="SDU Help Desk Bot")
@@ -51,6 +61,9 @@ app = FastAPI(title="SDU Help Desk Bot")
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
 STAFF_GROUP_CHAT_ID = os.environ.get("STAFF_GROUP_CHAT_ID", "")
+ADVISOR_CHAT_IDS = [
+    cid.strip() for cid in os.environ.get("ADVISOR_CHAT_IDS", "").split(",") if cid.strip()
+]
 NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")
 PORT = int(os.environ.get("PORT", "8000"))
 PUBLIC_BASE_URL = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/") or "https://sdu-helpdesk-bot.onrender.com"
@@ -124,6 +137,10 @@ def _startup():
                 {"command": "tickets", "description": "Show open tickets (staff only)"},
                 {"command": "resolve", "description": "Resolve/answer a ticket (staff only)"},
                 {"command": "summary", "description": "Show query analytics (staff only)"},
+                {"command": "rate", "description": "Rate the last bot answer (up/down)"},
+                {"command": "kb-edit", "description": "Edit a KB document (advisor only)"},
+                {"command": "kb-add", "description": "Add a new KB document (advisor only)"},
+                {"command": "ratings", "description": "Show feedback ratings (staff only)"},
                 {"command": "help", "description": "Show help information"},
             ]
             httpx.post(
@@ -337,6 +354,10 @@ def _format_dispatch_resource(r: dict) -> str:
 
 def _is_staff_chat(chat_id: str | int) -> bool:
     return bool(STAFF_GROUP_CHAT_ID) and str(chat_id) == str(STAFF_GROUP_CHAT_ID)
+
+
+def _is_advisor(chat_id: str | int) -> bool:
+    return str(chat_id) in ADVISOR_CHAT_IDS
 
 
 def _parse_profile_text(text: str) -> dict:
@@ -765,6 +786,147 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             log_query(now, "Campus Services", "English", "answered", "Staff requested executive summary")
             return Response(status_code=200)
 
+        # US-11: /kb-edit <path> — advisor edits an existing KB document
+        if command == "/kb-edit":
+            if not _is_advisor(chat_id):
+                reply = "🔒 Access Restricted: KB editing is only available to authorized advisors."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/kb-edit", reply)
+                return Response(status_code=200)
+            parts = text.split(None, 1)
+            if len(parts) < 2:
+                reply = "Usage: /kb-edit <relative_path>\nExample: /kb-edit knowledge_base/tuition/tuition_and_fees.md"
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/kb-edit", reply)
+                return Response(status_code=200)
+            rel_path = parts[1].strip()
+            abs_path = resolve_kb_path(rel_path)
+            if not os.path.exists(abs_path):
+                reply = f"KB document not found: {rel_path}\nUse /kb-list to see available documents."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/kb-edit", reply)
+                return Response(status_code=200)
+            set_user_state(chat_id, {"awaiting_kb_edit": rel_path})
+            reply = (
+                f"Ready to edit: {rel_path}\n"
+                "Send the new full document content (markdown with YAML front-matter).\n"
+                "Send /cancel to abort."
+            )
+            result = _send_message(chat_id, reply)
+            if not result["success"]:
+                print(f"SEND_FAILED: {result['error']}")
+            _save_session_transcript(session_id, sender, "/kb-edit", reply)
+            return Response(status_code=200)
+
+        # US-11: /kb-add <path> — advisor adds a new KB document
+        if command == "/kb-add":
+            if not _is_advisor(chat_id):
+                reply = "🔒 Access Restricted: KB editing is only available to authorized advisors."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/kb-add", reply)
+                return Response(status_code=200)
+            parts = text.split(None, 1)
+            if len(parts) < 2:
+                reply = "Usage: /kb-add <relative_path>\nExample: /kb-add knowledge_base/campus_services/new_faq.md"
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/kb-add", reply)
+                return Response(status_code=200)
+            rel_path = parts[1].strip()
+            abs_path = resolve_kb_path(rel_path)
+            if os.path.exists(abs_path):
+                reply = f"KB document already exists: {rel_path}\nUse /kb-edit to modify it."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/kb-add", reply)
+                return Response(status_code=200)
+            set_user_state(chat_id, {"awaiting_kb_add": rel_path})
+            reply = (
+                f"Ready to create: {rel_path}\n"
+                "Send the full document content (markdown with YAML front-matter).\n"
+                "Send /cancel to abort."
+            )
+            result = _send_message(chat_id, reply)
+            if not result["success"]:
+                print(f"SEND_FAILED: {result['error']}")
+            _save_session_transcript(session_id, sender, "/kb-add", reply)
+            return Response(status_code=200)
+
+        # US-11: /kb-list — list available KB documents (advisor only)
+        if command == "/kb-list":
+            if not _is_advisor(chat_id):
+                reply = "🔒 Access Restricted: KB listing is only available to authorized advisors."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/kb-list", reply)
+                return Response(status_code=200)
+            docs = list_kb_docs()
+            if not docs:
+                reply = "No KB documents found."
+            else:
+                lines = ["📚 Knowledge Base Documents:"]
+                for d in docs:
+                    lines.append(f"• {d['path']} ({d['category']})")
+                reply = "\n".join(lines)
+            result = _send_message(chat_id, reply)
+            if not result["success"]:
+                print(f"SEND_FAILED: {result['error']}")
+            _save_session_transcript(session_id, sender, "/kb-list", reply)
+            return Response(status_code=200)
+
+        # US-12: /rate up|down — student rates the last bot answer
+        if command == "/rate":
+            parts = text.split(None, 1)
+            if len(parts) < 2 or parts[1].strip().lower() not in ("up", "down"):
+                reply = "Usage: /rate up  or  /rate down"
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/rate", reply)
+                return Response(status_code=200)
+            rating = parts[1].strip().lower()
+            state = get_user_state(chat_id)
+            last_q = state.get("last_bot_question", "")
+            last_a = state.get("last_bot_answer", "")
+            if not last_q or not last_a:
+                reply = "No recent answer to rate. Ask a question first, then rate it."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/rate", reply)
+                return Response(status_code=200)
+            if has_rated(chat_id, last_q):
+                reply = "You have already rated this answer. Each question can be rated once."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/rate", reply)
+                return Response(status_code=200)
+            save_rating(chat_id, last_q, last_a, rating, now)
+            emoji = "👍" if rating == "up" else "👎"
+            reply = f"{emoji} Thank you for your feedback!"
+            result = _send_message(chat_id, reply)
+            if not result["success"]:
+                print(f"SEND_FAILED: {result['error']}")
+            _save_session_transcript(session_id, sender, "/rate", reply)
+            return Response(status_code=200)
+
+        # US-12: /ratings — staff view rating statistics
+        if command == "/ratings":
+            if not _is_staff_chat(chat_id):
+                reply = "🔒 Access Restricted: This command is only available inside the authorized staff group."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/ratings", reply)
+                return Response(status_code=200)
+            stats = get_rating_summary()
+            total = stats.get("total", 0)
+            up = stats.get("up", 0)
+            down = stats.get("down", 0)
+            pct = (up / total * 100) if total > 0 else 0
+            reply = (
+                "📊 Student Feedback Summary\n\n"
+                f"Total ratings: {total}\n"
+                f"👍 Helpful: {up}\n"
+                f"👎 Not helpful: {down}\n"
+                f"Positive rate: {pct:.0f}%"
+            )
+            result = _send_message(chat_id, reply)
+            if not result["success"]:
+                print(f"SEND_FAILED: {result['error']}")
+            _save_session_transcript(session_id, sender, "/ratings", reply)
+            return Response(status_code=200)
+
         # в”Ђв”Ђ US-04: Document dispatch commands в”Ђв”Ђ
         # Handle requests for specific documents like "send me the campus map"
         doc_keywords = {
@@ -871,6 +1033,32 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             _save_session_transcript(session_id, sender, text, reply)
             return Response(status_code=200)
 
+        # US-11: Handle KB document content submission after /kb-edit or /kb-add
+        state = get_user_state(chat_id)
+        awaiting_edit = state.get("awaiting_kb_edit")
+        awaiting_add = state.get("awaiting_kb_add")
+        if awaiting_edit or awaiting_add:
+            rel_path = awaiting_edit or awaiting_add
+            abs_path = resolve_kb_path(rel_path)
+            success, msg = write_kb_doc(rel_path, text)
+            if success:
+                n_docs = reload_docs()
+                state.pop("awaiting_kb_edit", None)
+                state.pop("awaiting_kb_add", None)
+                set_user_state(chat_id, state)
+                action = "updated" if awaiting_edit else "created"
+                reply = (
+                    f"✅ KB document {action}: {rel_path}\n"
+                    f"Knowledge base reloaded ({n_docs} documents). Changes are live immediately."
+                )
+            else:
+                reply = f"❌ Failed to write KB document: {msg}"
+            result = _send_message(chat_id, reply)
+            if not result["success"]:
+                print(f"SEND_FAILED: {result['error']}")
+            _save_session_transcript(session_id, sender, text, reply)
+            return Response(status_code=200)
+
         # Normal Q&A path — grounded LLM answer with profile context
         profile = get_profile(chat_id)
         kb_docs = find_relevant_docs(text)
@@ -921,6 +1109,12 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                 result = _send_photo(chat_id, map_path)
                 if not result["success"]:
                     print(f"MAP_DISPATCH_FAILED: {result['error']}")
+
+        # Save last Q&A for rating (US-12)
+        state = get_user_state(chat_id)
+        state["last_bot_question"] = text
+        state["last_bot_answer"] = reply
+        set_user_state(chat_id, state)
 
         result = _send_message(chat_id, reply)
         if not result["success"]:

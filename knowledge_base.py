@@ -153,3 +153,63 @@ def find_relevant_docs(query: str, limit: int = 3) -> List[KBDoc]:
             scored.append((score, doc))
     scored.sort(key=lambda x: x[0], reverse=True)
     return [doc for _, doc in scored[:limit]]
+
+
+# ---------------------------------------------------------------------------
+# US-11: Knowledge Base Maintenance
+# ---------------------------------------------------------------------------
+def resolve_kb_path(relative_path: str) -> str:
+    """Resolve a KB-relative path to an absolute path under knowledge_base/."""
+    rel = relative_path.strip().replace("\\", "/")
+    # Strip leading knowledge_base/ if present
+    if rel.lower().startswith("knowledge_base/"):
+        rel = rel[len("knowledge_base/"):]
+    return os.path.join(KB_DIR, rel)
+
+
+def write_kb_doc(relative_path: str, content: str) -> tuple[bool, str]:
+    """Create or overwrite a KB markdown document. Returns (success, message)."""
+    abs_path = resolve_kb_path(relative_path)
+    # Safety: must be inside knowledge_base/
+    if not os.path.abspath(abs_path).startswith(os.path.abspath(KB_DIR) + os.sep) and \
+       os.path.abspath(abs_path) != os.path.abspath(KB_DIR):
+        return False, "Path must be inside knowledge_base/"
+    os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+    try:
+        with open(abs_path, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        return True, abs_path
+    except Exception as exc:
+        return False, str(exc)
+
+
+def list_kb_docs() -> list[dict]:
+    """List all KB documents with their paths and titles."""
+    result = []
+    if not os.path.isdir(KB_DIR):
+        return result
+    for category in sorted(os.listdir(KB_DIR)):
+        cat_dir = os.path.join(KB_DIR, category)
+        if not os.path.isdir(cat_dir):
+            continue
+        for fname in sorted(os.listdir(cat_dir)):
+            if not fname.endswith(".md"):
+                continue
+            path = os.path.join(cat_dir, fname)
+            rel = os.path.relpath(path, KB_DIR).replace("\\", "/")
+            with open(path, "r", encoding="utf-8") as fh:
+                raw = fh.read()
+            fm, _ = _parse_front_matter(raw)
+            result.append({
+                "path": rel,
+                "title": str(fm.get("menu_title", fname)),
+                "category": str(fm.get("category", category)),
+            })
+    return result
+
+
+def reload_docs() -> int:
+    """Reload the DOCS list from disk. Returns the number of docs loaded."""
+    global DOCS
+    DOCS = load_docs()
+    return len(DOCS)
