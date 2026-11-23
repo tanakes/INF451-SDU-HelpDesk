@@ -146,6 +146,7 @@ def _startup():
                 {"command": "kb_add", "description": "Add a new KB document/fact (advisor only)"},
                 {"command": "kb_remove", "description": "Remove a KB document (advisor only)"},
                 {"command": "kb_list", "description": "List KB documents (advisor only)"},
+                {"command": "kb_read", "description": "Read a KB document (advisor only)"},
                 {"command": "ratings", "description": "Show feedback ratings (staff only)"},
                 {"command": "help", "description": "Show help information"},
             ]
