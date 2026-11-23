@@ -287,7 +287,7 @@ def create_advisor_kb_fact(fact_text: str, title_hint: str | None = None,
         f"menu_number: null\n"
         f"keywords: {keywords}\n"
         f"menu_summary: \"Advisor-defined fact: {title}\"\n"
-        f"source_label: \"Advisor-defined\"\n"
+        f"source_label: \"advisors\"\n"
         f"---\n\n"
         f"{fact_text}\n"
     )

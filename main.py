@@ -54,7 +54,6 @@ from db import (
     start_new_session,
     get_query_log_summary,
     save_rating,
-    has_rated,
     get_ratings,
     get_rating_summary,
     get_rating_details,
@@ -885,6 +884,9 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                 _save_session_transcript(session_id, sender, "/kb_add", reply)
                 return Response(status_code=200)
             title_hint = parts[0].strip()
+            # Strip "/kb_add" prefix from title if present
+            if title_hint.lower().startswith("/kb_add"):
+                title_hint = title_hint[len("/kb_add"):].strip()
             fact_text = parts[1].strip()
             rel_path = parts[2].strip() if len(parts) > 2 else None
             if not title_hint or not fact_text:
@@ -980,11 +982,6 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             last_a = state.get("last_bot_answer", "")
             if not last_q or not last_a:
                 reply = "No recent answer to rate. Ask a question first, then rate it."
-                _send_message(chat_id, reply)
-                _save_session_transcript(session_id, sender, "/rate", reply)
-                return Response(status_code=200)
-            if has_rated(chat_id, last_q):
-                reply = "You have already rated this answer. Each question can be rated once."
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, "/rate", reply)
                 return Response(status_code=200)
@@ -1204,23 +1201,21 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
         else:
             reply = await answer(text, NVIDIA_API_KEY, profile=profile)
 
-        # Preserve actual source_label from KB docs (LLM may override with "Student Community Guide")
+        # Handle source citation — use actual source_label from KB docs
+        import re as _re
         if kb_docs:
-            actual_source = None
-            for doc in kb_docs:
-                label = getattr(doc, "source_label", None) or ""
-                label = label.strip()
-                if label and label.lower().endswith(".md") == False and "knowledge_base" not in label.replace("\\", "/"):
-                    actual_source = label
-                    break
-            if actual_source:
-                import re as _re
-                reply = _re.sub(
-                    r"(?m)^\s*Source:\s*.+$",
-                    f"Source: {actual_source}",
-                    reply,
-                    flags=_re.IGNORECASE,
-                )
+            # Remove any existing Source: lines and standalone "Student Community Guide"
+            reply = _re.sub(r"(?m)^\s*Source:\s*.+$", "", reply, flags=_re.IGNORECASE)
+            reply = _re.sub(r"(?m)^\s*📖\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
+            reply = _re.sub(r"(?m)^\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
+            # Add proper source line with "advisors" label
+            reply = reply.rstrip() + "\n\nSource: advisors"
+        else:
+            # No KB docs found — remove any source references
+            reply = _re.sub(r"(?m)^\s*Source:\s*.+$", "", reply, flags=_re.IGNORECASE)
+            reply = _re.sub(r"(?m)^\s*📖\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
+            reply = _re.sub(r"(?m)^\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
+            reply = reply.rstrip()
 
         base_dir = os.path.dirname(os.path.abspath(__file__))
 
