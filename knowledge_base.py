@@ -213,3 +213,52 @@ def reload_docs() -> int:
     global DOCS
     DOCS = load_docs()
     return len(DOCS)
+
+
+# ---------------------------------------------------------------------------
+# US-11: Advisor-defined KB facts (plain language)
+# ---------------------------------------------------------------------------
+ADVISOR_DEFINED_DIR = "advisor_defined"
+
+
+def _slugify(text: str) -> str:
+    """Convert plain text to a safe filename slug."""
+    slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return slug[:80] or "fact"
+
+
+def create_advisor_kb_fact(fact_text: str, title_hint: str | None = None) -> tuple[bool, str]:
+    """Create a KB document from plain language fact text in advisor_defined/.
+
+    Generates proper YAML front-matter so the doc integrates with existing
+    retrieval. Returns (success, relative_path).
+    """
+    if not fact_text or not fact_text.strip():
+        return False, "Empty fact text."
+    fact_text = fact_text.strip()
+    title = (title_hint or fact_text.split(".")[0])[:100].strip()
+    slug = _slugify(title_hint or fact_text)
+    rel_path = f"{ADVISOR_DEFINED_DIR}/{slug}.md"
+    abs_path = resolve_kb_path(rel_path)
+    if not os.path.abspath(abs_path).startswith(os.path.abspath(KB_DIR) + os.sep) and \
+       os.path.abspath(abs_path) != os.path.abspath(KB_DIR):
+        return False, "Unsafe path."
+    os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+    content = (
+        f"---\n"
+        f"title: \"{title}\"\n"
+        f"category: advisor_defined\n"
+        f"menu_title: \"{title}\"\n"
+        f"menu_number: null\n"
+        f"keywords: []\n"
+        f"menu_summary: \"Advisor-defined fact: {title}\"\n"
+        f"source_label: \"Advisor-defined\"\n"
+        f"---\n\n"
+        f"{fact_text}\n"
+    )
+    try:
+        with open(abs_path, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        return True, rel_path
+    except Exception as exc:
+        return False, str(exc)

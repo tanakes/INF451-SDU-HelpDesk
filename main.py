@@ -33,6 +33,7 @@ from knowledge_base import (
     list_kb_docs,
     reload_docs,
     resolve_kb_path,
+    create_advisor_kb_fact,
 )
 from db import (
     init_schema,
@@ -142,6 +143,7 @@ def _startup():
                 {"command": "kb_edit", "description": "Edit a KB document (advisor only)"},
                 {"command": "kb_add", "description": "Add a new KB document (advisor only)"},
                 {"command": "kb_list", "description": "List KB documents (advisor only)"},
+                {"command": "kb_fact", "description": "Add a plain-language KB fact (advisor only)"},
                 {"command": "ratings", "description": "Show feedback ratings (staff only)"},
                 {"command": "help", "description": "Show help information"},
             ]
@@ -849,7 +851,37 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             result = _send_message(chat_id, reply)
             if not result["success"]:
                 print(f"SEND_FAILED: {result['error']}")
-            _save_session_transcript(session_id, sender, "/kb-add", reply)
+            _save_session_transcript(session_id, sender, "/kb_add", reply)
+            return Response(status_code=200)
+
+        # US-11: /kb_fact <title> — advisor adds a plain-language fact (saved to advisor_defined/)
+        if command == "/kb_fact":
+            if not _is_advisor(chat_id):
+                reply = "🔒 Access Restricted: KB editing is only available to authorized advisors."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/kb_fact", reply)
+                return Response(status_code=200)
+            parts = text.split(None, 1)
+            if len(parts) < 2:
+                reply = (
+                    "Usage: /kb_fact <title>\n"
+                    "Example: /kb_fact You cannot change your advisor group\n"
+                    "Then send the fact text in your next message."
+                )
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/kb_fact", reply)
+                return Response(status_code=200)
+            title_hint = parts[1].strip()
+            set_user_state(chat_id, {"awaiting_kb_fact": title_hint})
+            reply = (
+                f"Ready to add fact: \"{title_hint}\"\n"
+                "Send the fact text in plain language.\n"
+                "Send /cancel to abort."
+            )
+            result = _send_message(chat_id, reply)
+            if not result["success"]:
+                print(f"SEND_FAILED: {result['error']}")
+            _save_session_transcript(session_id, sender, "/kb_fact", reply)
             return Response(status_code=200)
 
         # US-11: /kb_list — list available KB documents (advisor only)
@@ -1039,6 +1071,7 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
         state = get_user_state(chat_id)
         awaiting_edit = state.get("awaiting_kb_edit")
         awaiting_add = state.get("awaiting_kb_add")
+        awaiting_fact = state.get("awaiting_kb_fact")
         if awaiting_edit or awaiting_add:
             rel_path = awaiting_edit or awaiting_add
             abs_path = resolve_kb_path(rel_path)
@@ -1055,6 +1088,25 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                 )
             else:
                 reply = f"❌ Failed to write KB document: {msg}"
+            result = _send_message(chat_id, reply)
+            if not result["success"]:
+                print(f"SEND_FAILED: {result['error']}")
+            _save_session_transcript(session_id, sender, text, reply)
+            return Response(status_code=200)
+
+        if awaiting_fact:
+            title_hint = awaiting_fact
+            success, msg = create_advisor_kb_fact(text, title_hint=title_hint)
+            if success:
+                n_docs = reload_docs()
+                state.pop("awaiting_kb_fact", None)
+                set_user_state(chat_id, state)
+                reply = (
+                    f"✅ KB fact created: {msg}\n"
+                    f"Knowledge base reloaded ({n_docs} documents). Changes are live immediately."
+                )
+            else:
+                reply = f"❌ Failed to create KB fact: {msg}"
             result = _send_message(chat_id, reply)
             if not result["success"]:
                 print(f"SEND_FAILED: {result['error']}")
