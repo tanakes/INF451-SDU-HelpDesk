@@ -969,6 +969,32 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             _save_session_transcript(session_id, sender, "/ratings", reply)
             return Response(status_code=200)
 
+        # US-11 state handlers for KB document content submission
+        state = get_user_state(chat_id)
+        awaiting_edit = state.get("awaiting_kb_edit")
+        awaiting_add = state.get("awaiting_kb_add")
+        if awaiting_edit or awaiting_add:
+            rel_path = awaiting_edit or awaiting_add
+            abs_path = resolve_kb_path(rel_path)
+            success, msg = write_kb_doc(rel_path, text)
+            if success:
+                n_docs = reload_docs()
+                state.pop("awaiting_kb_edit", None)
+                state.pop("awaiting_kb_add", None)
+                set_user_state(chat_id, state)
+                action = "updated" if awaiting_edit else "created"
+                reply = (
+                    f"✅ KB document {action}: {rel_path}\n"
+                    f"Knowledge base reloaded ({n_docs} documents). Changes are live immediately."
+                )
+            else:
+                reply = f"❌ Failed to write KB document: {msg}"
+            result = _send_message(chat_id, reply)
+            if not result["success"]:
+                print(f"SEND_FAILED: {result['error']}")
+            _save_session_transcript(session_id, sender, text, reply)
+            return Response(status_code=200)
+
         # в”Ђв”Ђ US-04: Document dispatch commands в”Ђв”Ђ
         # Handle requests for specific documents like "send me the campus map"
         doc_keywords = {
@@ -1069,33 +1095,6 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                 f"Year: {prof['year'] if prof['year'] is not None else 'N/A'}\n\n"
                 "Use /profile to view it anytime."
             )
-            result = _send_message(chat_id, reply)
-            if not result["success"]:
-                print(f"SEND_FAILED: {result['error']}")
-            _save_session_transcript(session_id, sender, text, reply)
-            return Response(status_code=200)
-
-        # US-11: Handle KB document content submission after /kb-edit or /kb-add
-        state = get_user_state(chat_id)
-        awaiting_edit = state.get("awaiting_kb_edit")
-        awaiting_add = state.get("awaiting_kb_add")
-        awaiting_fact = state.get("awaiting_kb_fact")
-        if awaiting_edit or awaiting_add:
-            rel_path = awaiting_edit or awaiting_add
-            abs_path = resolve_kb_path(rel_path)
-            success, msg = write_kb_doc(rel_path, text)
-            if success:
-                n_docs = reload_docs()
-                state.pop("awaiting_kb_edit", None)
-                state.pop("awaiting_kb_add", None)
-                set_user_state(chat_id, state)
-                action = "updated" if awaiting_edit else "created"
-                reply = (
-                    f"✅ KB document {action}: {rel_path}\n"
-                    f"Knowledge base reloaded ({n_docs} documents). Changes are live immediately."
-                )
-            else:
-                reply = f"❌ Failed to write KB document: {msg}"
             result = _send_message(chat_id, reply)
             if not result["success"]:
                 print(f"SEND_FAILED: {result['error']}")
