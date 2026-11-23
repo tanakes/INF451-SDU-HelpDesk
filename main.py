@@ -67,6 +67,7 @@ STAFF_GROUP_CHAT_ID = os.environ.get("STAFF_GROUP_CHAT_ID", "")
 ADVISOR_CHAT_IDS = [
     cid.strip() for cid in os.environ.get("ADVISOR_CHAT_IDS", "7719702798").split(",") if cid.strip()
 ]
+BOT_USERNAME = os.environ.get("BOT_USERNAME", "rnd_sdu_help_desk_bot").lstrip("@")
 NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")
 PORT = int(os.environ.get("PORT", "8000"))
 PUBLIC_BASE_URL = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/") or "https://sdu-helpdesk-bot.onrender.com"
@@ -545,6 +546,14 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
 
     session_id = get_current_session_id(chat_id)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    # Group privacy: in group/supergroup chats, only respond to commands or @mentions
+    chat_type = chat.get("type", "")
+    if chat_type in ("group", "supergroup"):
+        is_command = lower.startswith("/")
+        mentions_bot = f"@{BOT_USERNAME}" in raw_text
+        if not is_command and not mentions_bot:
+            return Response(status_code=200)
 
     try:
         # /start command
