@@ -32,6 +32,7 @@ from knowledge_base import (
     write_kb_doc,
     list_kb_docs,
     reload_docs,
+    resolve_kb_path,
 )
 from db import (
     init_schema,
