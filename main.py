@@ -30,6 +30,7 @@ from knowledge_base import (
     find_relevant_docs,
     DOCS,
     write_kb_doc,
+    remove_kb_doc,
     list_kb_docs,
     reload_docs,
     resolve_kb_path,
@@ -142,6 +143,7 @@ def _startup():
                 {"command": "rate", "description": "Rate the last bot answer (up/down)"},
                 {"command": "kb_edit", "description": "Edit a KB document (advisor only)"},
                 {"command": "kb_add", "description": "Add a new KB document (advisor only)"},
+                {"command": "kb_remove", "description": "Remove a KB document (advisor only)"},
                 {"command": "kb_list", "description": "List KB documents (advisor only)"},
                 {"command": "kb_fact", "description": "Add a plain-language KB fact (advisor only)"},
                 {"command": "ratings", "description": "Show feedback ratings (staff only)"},
@@ -820,6 +822,38 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             if not result["success"]:
                 print(f"SEND_FAILED: {result['error']}")
             _save_session_transcript(session_id, sender, "/kb_edit", reply)
+            return Response(status_code=200)
+
+        # US-11: /kb_remove <path> — advisor removes a KB document
+        if command == "/kb_remove":
+            if not _is_advisor(chat_id):
+                reply = "🔒 Access Restricted: KB removal is only available to authorized advisors."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/kb_remove", reply)
+                return Response(status_code=200)
+            parts = text.split(None, 1)
+            if len(parts) < 2:
+                reply = (
+                    "Usage: /kb_remove <relative_path>\n"
+                    "Example: /kb_remove knowledge_base/advisor_defined/kb-fact-you-cannot-change-your-advisor-group.md"
+                )
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/kb_remove", reply)
+                return Response(status_code=200)
+            rel_path = parts[1].strip()
+            success, msg = remove_kb_doc(rel_path)
+            if success:
+                n_docs = reload_docs()
+                reply = (
+                    f"✅ KB document removed: {rel_path}\n"
+                    f"Knowledge base reloaded ({n_docs} documents). Changes are live immediately."
+                )
+            else:
+                reply = f"❌ Failed to remove KB document: {msg}"
+            result = _send_message(chat_id, reply)
+            if not result["success"]:
+                print(f"SEND_FAILED: {result['error']}")
+            _save_session_transcript(session_id, sender, "/kb_remove", reply)
             return Response(status_code=200)
 
         # US-11: /kb_add <path> — advisor adds a new KB document

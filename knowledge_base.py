@@ -183,6 +183,24 @@ def write_kb_doc(relative_path: str, content: str) -> tuple[bool, str]:
         return False, str(exc)
 
 
+def remove_kb_doc(relative_path: str) -> tuple[bool, str]:
+    """Delete a KB document by its relative path under knowledge_base/.
+
+    Returns (success, message). Safety: path must be inside knowledge_base/.
+    """
+    abs_path = resolve_kb_path(relative_path)
+    if not os.path.abspath(abs_path).startswith(os.path.abspath(KB_DIR) + os.sep) and \
+       os.path.abspath(abs_path) != os.path.abspath(KB_DIR):
+        return False, "Path must be inside knowledge_base/"
+    if not os.path.exists(abs_path):
+        return False, f"KB document not found: {relative_path}"
+    try:
+        os.remove(abs_path)
+        return True, abs_path
+    except Exception as exc:
+        return False, str(exc)
+
+
 def list_kb_docs() -> list[dict]:
     """List all KB documents with their paths and titles."""
     result = []
