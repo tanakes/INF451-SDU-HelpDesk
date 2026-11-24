@@ -15,6 +15,11 @@ try:
 except Exception:  # pragma: no cover - optional dep fallback
     yaml = None
 
+try:
+    from db import kb_save, kb_delete, kb_load_all  # type: ignore
+except Exception:  # pragma: no cover - db may not be importable in some contexts
+    kb_save = kb_delete = kb_load_all = None  # type: ignore
+
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 KB_DIR = os.path.join(BASE_DIR, "knowledge_base")
@@ -129,6 +134,26 @@ def load_docs() -> List[KBDoc]:
                     raw=raw,
                 )
             )
+    # Also load KB docs persisted in Neon/Postgres (survives redeploys)
+    if kb_load_all is not None:
+        try:
+            for d in kb_load_all():
+                docs.append(
+                    KBDoc(
+                        path=d["rel_path"],
+                        category=str(d.get("category", "advisor_defined")),
+                        title=str(d.get("title", d["rel_path"])),
+                        menu_number=None,
+                        keywords=[str(k).lower() for k in (d.get("keywords") or [])],
+                        menu_summary=str(d.get("menu_summary", "")),
+                        source_url=None,
+                        source_label=str(d.get("source_label", "advisors")),
+                        body=str(d.get("body", "")).strip(),
+                        raw=str(d.get("raw", "")),
+                    )
+                )
+        except Exception:
+            pass
     return docs
 
 
@@ -178,6 +203,22 @@ def write_kb_doc(relative_path: str, content: str) -> tuple[bool, str]:
     try:
         with open(abs_path, "w", encoding="utf-8") as fh:
             fh.write(content)
+        # Also persist to Neon/Postgres so it survives redeploys
+        if kb_save is not None:
+            try:
+                fm, _ = _parse_front_matter(content)
+                kb_save(
+                    rel_path=relative_path,
+                    title=str(fm.get("title", relative_path)),
+                    category=str(fm.get("category", "advisor_defined")),
+                    keywords=list(fm.get("keywords") or []),
+                    menu_summary=str(fm.get("menu_summary", "")),
+                    source_label=str(fm.get("source_label", "advisors")),
+                    body=content,
+                    raw=content,
+                )
+            except Exception:
+                pass
         return True, abs_path
     except Exception as exc:
         return False, str(exc)
@@ -196,6 +237,12 @@ def remove_kb_doc(relative_path: str) -> tuple[bool, str]:
         return False, f"KB document not found: {relative_path}"
     try:
         os.remove(abs_path)
+        # Also delete from Neon/Postgres
+        if kb_delete is not None:
+            try:
+                kb_delete(relative_path)
+            except Exception:
+                pass
         return True, abs_path
     except Exception as exc:
         return False, str(exc)
@@ -223,6 +270,17 @@ def list_kb_docs() -> list[dict]:
                 "title": str(fm.get("menu_title", fname)),
                 "category": str(fm.get("category", category)),
             })
+    # Also load KB docs from Neon/Postgres
+    if kb_load_all is not None:
+        try:
+            for d in kb_load_all():
+                result.append({
+                    "path": d["rel_path"],
+                    "title": str(d.get("title", d["rel_path"])),
+                    "category": str(d.get("category", "advisor_defined")),
+                })
+        except Exception:
+            pass
     return result
 
 
@@ -296,6 +354,21 @@ def create_advisor_kb_fact(fact_text: str, title_hint: str | None = None,
     try:
         with open(abs_path, "w", encoding="utf-8") as fh:
             fh.write(content)
+        # Also persist to Neon/Postgres so it survives redeploys
+        if kb_save is not None:
+            try:
+                kb_save(
+                    rel_path=rel_path,
+                    title=title,
+                    category=category,
+                    keywords=keywords,
+                    menu_summary=f"Advisor-defined fact: {title}",
+                    source_label="advisors",
+                    body=fact_text,
+                    raw=content,
+                )
+            except Exception:
+                pass
         return True, rel_path
     except Exception as exc:
         return False, str(exc)

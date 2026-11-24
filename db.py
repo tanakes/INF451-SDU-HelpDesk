@@ -170,6 +170,24 @@ def init_schema() -> None:
                 _db_exec("ALTER TABLE ratings ADD COLUMN IF NOT EXISTS id SERIAL PRIMARY KEY")
             except Exception:
                 pass
+            # KB documents table for persistent storage of advisor-defined docs
+            _db_exec(
+                """
+                CREATE TABLE IF NOT EXISTS kb_documents (
+                    id BIGSERIAL PRIMARY KEY,
+                    rel_path TEXT UNIQUE,
+                    title TEXT,
+                    category TEXT,
+                    keywords TEXT,
+                    menu_summary TEXT,
+                    source_label TEXT,
+                    body TEXT,
+                    raw TEXT,
+                    created_at TIMESTAMP DEFAULT NOW(),
+                    updated_at TIMESTAMP DEFAULT NOW()
+                )
+                """
+            )
             return
         except Exception:
             pass
@@ -608,3 +626,75 @@ def get_rating_details(limit: int = 10) -> list[dict]:
             "timestamp_utc": ts,
         })
     return details
+
+
+# ---------------------------------------------------------------------------
+# KB document persistence (Neon/Postgres) for advisor-defined docs
+# ---------------------------------------------------------------------------
+def kb_save(rel_path: str, title: str, category: str, keywords: list,
+            menu_summary: str, source_label: str, body: str, raw: str) -> bool:
+    """Upsert a KB document into Neon/Postgres. Returns True on success."""
+    if not _use_db or _psycopg is None:
+        return False
+    try:
+        _db_exec(
+            """
+            INSERT INTO kb_documents (rel_path, title, category, keywords, menu_summary,
+                                      source_label, body, raw, updated_at)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s, NOW())
+            ON CONFLICT (rel_path) DO UPDATE SET
+                title=EXCLUDED.title, category=EXCLUDED.category,
+                keywords=EXCLUDED.keywords, menu_summary=EXCLUDED.menu_summary,
+                source_label=EXCLUDED.source_label, body=EXCLUDED.body,
+                raw=EXCLUDED.raw, updated_at=NOW()
+            """,
+            (rel_path, title, category, json.dumps(keywords, ensure_ascii=False),
+             menu_summary, source_label, body, raw),
+        )
+        return True
+    except Exception:
+        pass
+    return False
+
+
+def kb_delete(rel_path: str) -> bool:
+    """Delete a KB document from Neon/Postgres. Returns True on success."""
+    if not _use_db or _psycopg is None:
+        return False
+    try:
+        _db_exec("DELETE FROM kb_documents WHERE rel_path=%s", (rel_path,))
+        return True
+    except Exception:
+        pass
+    return False
+
+
+def kb_load_all() -> list[dict]:
+    """Load all KB documents from Neon/Postgres. Returns list of dicts."""
+    if not _use_db or _psycopg is None:
+        return []
+    try:
+        rows = _db_exec(
+            """
+            SELECT rel_path, title, category, keywords, menu_summary,
+                   source_label, body, raw
+            FROM kb_documents ORDER BY rel_path
+            """,
+            fetch="all",
+        ) or []
+        docs = []
+        for r in rows:
+            docs.append({
+                "rel_path": r[0],
+                "title": r[1],
+                "category": r[2],
+                "keywords": json.loads(r[3]) if r[3] else [],
+                "menu_summary": r[4] or "",
+                "source_label": r[5] or "advisors",
+                "body": r[6] or "",
+                "raw": r[7] or "",
+            })
+        return docs
+    except Exception:
+        pass
+    return []
