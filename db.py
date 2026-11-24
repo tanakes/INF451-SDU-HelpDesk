@@ -614,7 +614,7 @@ def get_rating_details(limit: int = 10) -> list[dict]:
     details = []
     for r in rows[:limit]:
         q = r.get("question", "")[:120]
-        a = r.get("answer", "")[:120]
+        a = r.get("answer", "")[:2000]
         rating = r.get("rating", "unknown")
         feedback = r.get("feedback", "")
         ts = r.get("timestamp_utc", "")

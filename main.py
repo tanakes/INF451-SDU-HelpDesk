@@ -1354,13 +1354,24 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             reply = _re.sub(r"(?m)^\s*Source:\s*.+$", "", reply, flags=_re.IGNORECASE)
             reply = _re.sub(r"(?m)^\s*📖\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
             reply = _re.sub(r"(?m)^\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
-            # Remove claims of "official" status when source is advisor-defined (not official policy)
-            reply = _re.sub(r"(?i)\baccording to official (?:sdu |university )?(?:policy|regulations?|knowledge base)\b", "according to advisors", reply)
-            reply = _re.sub(r"(?i)\bthe official (?:sdu |university )?(?:policy|regulations?|knowledge base)\b", "advisors", reply)
-            reply = _re.sub(r"(?i)\bofficial sdu (?:policy|knowledge base)\b", "advisors", reply)
-            reply = _re.sub(r"(?i)\bofficial university regulations\b", "advisors", reply)
-            # Add proper source line with "advisors" label
-            reply = reply.rstrip() + "\n\nSource: advisors"
+            # Determine the source label from KB docs
+            source_labels = set()
+            for d in kb_docs:
+                lbl = getattr(d, "source_label", None) or "advisors"
+                source_labels.add(lbl)
+            # Remove "official" claims only when source is advisor-defined (not official)
+            source_labels_str = ", ".join(sorted(source_labels))
+            is_official_source = any(
+                lbl and lbl.lower() not in ("advisors",)
+                for lbl in source_labels
+            )
+            if not is_official_source:
+                reply = _re.sub(r"(?i)\baccording to official (?:sdu |university )?(?:policy|regulations?|knowledge base)\b", "according to advisors", reply)
+                reply = _re.sub(r"(?i)\bthe official (?:sdu |university )?(?:policy|regulations?|knowledge base)\b", "advisors", reply)
+                reply = _re.sub(r"(?i)\bofficial sdu (?:policy|knowledge base)\b", "advisors", reply)
+                reply = _re.sub(r"(?i)\bofficial university regulations\b", "advisors", reply)
+            # Add proper source line
+            reply = reply.rstrip() + f"\n\nSource: {source_labels_str}"
         else:
             # No KB docs found — remove any source references
             reply = _re.sub(r"(?m)^\s*Source:\s*.+$", "", reply, flags=_re.IGNORECASE)
