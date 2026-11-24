@@ -134,8 +134,10 @@ def load_docs() -> List[KBDoc]:
                     keywords=[str(k).lower() for k in (fm.get("keywords") or [])],
                     menu_summary=str(fm.get("menu_summary", "")),
                     source_url=fm.get("source_url"),
-                    source_label=str(fm.get("source_label") or fm.get("source_name")
-                                   or ("SDU official" if fm.get("source_url") else "advisors")),
+                    source_label=str(fm.get("source_label")
+                                     or fm.get("source_name")
+                                     or fm.get("source_url")
+                                     or rel),
                     body=body.strip(),
                     raw=raw,
                 )
