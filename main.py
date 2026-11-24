@@ -35,6 +35,7 @@ from knowledge_base import (
     reload_docs,
     resolve_kb_path,
     create_advisor_kb_fact,
+    _parse_front_matter,
 )
 from db import (
     _db_exec,
