@@ -822,6 +822,9 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                 _save_session_transcript(session_id, sender, "/kb_edit", reply)
                 return Response(status_code=200)
             rel_path = parts[0].strip()
+            # Strip command name if present (e.g. /kb_edit@botname path | content)
+            if rel_path.lower().startswith("/kb_edit"):
+                rel_path = rel_path[len("/kb_edit"):].strip()
             abs_path = resolve_kb_path(rel_path)
             if not os.path.exists(abs_path):
                 reply = f"KB document not found: {rel_path}\nUse /kb_list to see available documents."
@@ -958,6 +961,9 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                 _save_session_transcript(session_id, sender, "/kb_add", reply)
                 return Response(status_code=200)
             title_hint = parts[0].strip()
+            # Strip "/kb_add" prefix if present (when invoked as /kb_add@botname)
+            if title_hint.lower().startswith("/kb_add"):
+                title_hint = title_hint[len("/kb_add"):].strip()
             # Strip "/kb_add" prefix from title if present
             if title_hint.lower().startswith("/kb_add"):
                 title_hint = title_hint[len("/kb_add"):].strip()
