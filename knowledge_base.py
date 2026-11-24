@@ -274,6 +274,8 @@ def create_advisor_kb_fact(fact_text: str, title_hint: str | None = None,
     if not os.path.abspath(abs_path).startswith(os.path.abspath(KB_DIR) + os.sep) and \
        os.path.abspath(abs_path) != os.path.abspath(KB_DIR):
         return False, "Unsafe path."
+    if os.path.exists(abs_path):
+        return False, f"KB document already exists: {rel_path}\nUse /kb_edit to modify it."
     os.makedirs(os.path.dirname(abs_path), exist_ok=True)
     # Extract simple keywords from title and first sentence
     words = re.findall(r"[a-zA-Zа-яА-ЯёЁ]{3,}", (title_hint + " " + fact_text).lower())
