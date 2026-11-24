@@ -813,10 +813,10 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             parts = text.split("|", 2)
             if len(parts) < 2:
                 reply = (
-                    "Usage: /kb_edit <relative_path> | <new_title> | <new_content>\n"
-                    "Example: /kb_edit knowledge_base/tuition/tuition_and_fees.md | Updated Tuition Fees | New content here...\n"
-                    "Omit title to keep existing title.\n"
-                    "Omit content to just rename the document."
+                    "Usage: /kb_edit <relative_path> | <new_content> | [new_title]\n"
+                    "Example: /kb_edit knowledge_base/tuition/tuition_and_fees.md | New content here... | Updated Title\n"
+                    "Provide at least content to update.\n"
+                    "Title is optional - keeps existing title if omitted."
                 )
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, "/kb_edit", reply)
@@ -828,8 +828,8 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, "/kb_edit", reply)
                 return Response(status_code=200)
-            new_title = parts[1].strip() if len(parts) > 1 else None
-            new_content = parts[2].strip() if len(parts) > 2 else None
+            new_content = parts[1].strip() if len(parts) > 1 else None
+            new_title = parts[2].strip() if len(parts) > 2 else None
             # Read existing document to preserve title if not provided
             try:
                 with open(abs_path, "r", encoding="utf-8") as fh:
