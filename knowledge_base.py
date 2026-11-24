@@ -107,6 +107,7 @@ def _simple_yaml(text: str) -> dict:
 
 def load_docs() -> List[KBDoc]:
     docs: List[KBDoc] = []
+    seen: set[str] = set()
     if not os.path.isdir(KB_DIR):
         return docs
     for category in sorted(os.listdir(KB_DIR)):
@@ -117,12 +118,16 @@ def load_docs() -> List[KBDoc]:
             if not fname.endswith(".md"):
                 continue
             path = os.path.join(cat_dir, fname)
+            rel = os.path.relpath(path, KB_DIR).replace("\\", "/")
+            if rel in seen:
+                continue
+            seen.add(rel)
             with open(path, "r", encoding="utf-8") as fh:
                 raw = fh.read()
             fm, body = _parse_front_matter(raw)
             docs.append(
                 KBDoc(
-                    path=path,
+                    path=rel,
                     category=str(fm.get("category", category)),
                     title=str(fm.get("menu_title", fname)),
                     menu_number=fm.get("menu_number"),
@@ -138,6 +143,10 @@ def load_docs() -> List[KBDoc]:
     if kb_load_all is not None:
         try:
             for d in kb_load_all():
+                rel = d["rel_path"]
+                if rel in seen:
+                    continue
+                seen.add(rel)
                 docs.append(
                     KBDoc(
                         path=d["rel_path"],
@@ -251,6 +260,7 @@ def remove_kb_doc(relative_path: str) -> tuple[bool, str]:
 def list_kb_docs() -> list[dict]:
     """List all KB documents with their paths and titles."""
     result = []
+    seen = set()
     if not os.path.isdir(KB_DIR):
         return result
     for category in sorted(os.listdir(KB_DIR)):
@@ -262,6 +272,9 @@ def list_kb_docs() -> list[dict]:
                 continue
             path = os.path.join(cat_dir, fname)
             rel = os.path.relpath(path, KB_DIR).replace("\\", "/")
+            if rel in seen:
+                continue
+            seen.add(rel)
             with open(path, "r", encoding="utf-8") as fh:
                 raw = fh.read()
             fm, _ = _parse_front_matter(raw)
@@ -274,8 +287,12 @@ def list_kb_docs() -> list[dict]:
     if kb_load_all is not None:
         try:
             for d in kb_load_all():
+                rel = d["rel_path"]
+                if rel in seen:
+                    continue
+                seen.add(rel)
                 result.append({
-                    "path": d["rel_path"],
+                    "path": rel,
                     "title": str(d.get("title", d["rel_path"])),
                     "category": str(d.get("category", "advisor_defined")),
                 })
