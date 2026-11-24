@@ -810,25 +810,96 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, "/kb_edit", reply)
                 return Response(status_code=200)
-            parts = text.split(None, 1)
+            parts = text.split("|", 2)
             if len(parts) < 2:
-                reply = "Usage: /kb_edit <relative_path>\nExample: /kb_edit knowledge_base/tuition/tuition_and_fees.md"
+                reply = (
+                    "Usage: /kb_edit <relative_path> | <new_title> | <new_content>\n"
+                    "Example: /kb_edit knowledge_base/tuition/tuition_and_fees.md | Updated Tuition Fees | New content here...\n"
+                    "Omit title to keep existing title.\n"
+                    "Omit content to just rename the document."
+                )
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, "/kb_edit", reply)
                 return Response(status_code=200)
-            rel_path = parts[1].strip()
+            rel_path = parts[0].strip()
             abs_path = resolve_kb_path(rel_path)
             if not os.path.exists(abs_path):
                 reply = f"KB document not found: {rel_path}\nUse /kb_list to see available documents."
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, "/kb_edit", reply)
                 return Response(status_code=200)
-            set_user_state(chat_id, {"awaiting_kb_edit": rel_path})
-            reply = (
-                f"Ready to edit: {rel_path}\n"
-                "Send the new full document content (markdown with YAML front-matter).\n"
-                "Send /cancel to abort."
-            )
+            new_title = parts[1].strip() if len(parts) > 1 else None
+            new_content = parts[2].strip() if len(parts) > 2 else None
+            # Read existing document to preserve title if not provided
+            try:
+                with open(abs_path, "r", encoding="utf-8") as fh:
+                    existing_content = fh.read()
+            except Exception as exc:
+                reply = f"❌ Failed to read KB document: {exc}"
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/kb_edit", reply)
+                return Response(status_code=200)
+            # Build new content with front-matter
+            if new_content:
+                # Extract existing front-matter to preserve fields
+                fm, existing_body = _parse_front_matter(existing_content)
+                new_title = new_title or str(fm.get("title", rel_path))
+                new_category = str(fm.get("category", "advisor_defined"))
+                new_menu_title = str(fm.get("menu_title", new_title))
+                new_menu_number = fm.get("menu_number")
+                new_keywords = fm.get("keywords", [])
+                new_menu_summary = str(fm.get("menu_summary", ""))
+                new_source_label = str(fm.get("source_label", "advisors"))
+                new_content_full = (
+                    f"---\n"
+                    f"title: \"{new_title}\"\n"
+                    f"category: {new_category}\n"
+                    f"menu_title: \"{new_menu_title}\"\n"
+                    f"menu_number: {new_menu_number}\n"
+                    f"keywords: {new_keywords}\n"
+                    f"menu_summary: \"{new_menu_summary}\"\n"
+                    f"source_label: \"{new_source_label}\"\n"
+                    f"---\n\n"
+                    f"{new_content}\n"
+                )
+                success, msg = write_kb_doc(rel_path, new_content_full)
+                if success:
+                    n_docs = reload_docs()
+                    reply = (
+                        f"✅ KB document updated: {rel_path}\n"
+                        f"Knowledge base reloaded ({n_docs} documents). Changes are live immediately."
+                    )
+                else:
+                    reply = f"❌ Failed to write KB document: {msg}"
+            elif new_title:
+                # Just rename - update the title in front-matter
+                fm, existing_body = _parse_front_matter(existing_content)
+                fm["title"] = new_title
+                fm["menu_title"] = new_title
+                new_content_full = (
+                    f"---\n"
+                    f"title: \"{new_title}\"\n"
+                    f"category: {str(fm.get('category', 'advisor_defined'))}\n"
+                    f"menu_title: \"{new_title}\"\n"
+                    f"menu_number: {fm.get('menu_number')}\n"
+                    f"keywords: {fm.get('keywords', [])}\n"
+                    f"menu_summary: \"{str(fm.get('menu_summary', ''))}\"\n"
+                    f"source_label: \"{str(fm.get('source_label', 'advisors'))}\"\n"
+                    f"---\n\n"
+                    f"{existing_body}\n"
+                )
+                success, msg = write_kb_doc(rel_path, new_content_full)
+                if success:
+                    n_docs = reload_docs()
+                    reply = (
+                        f"✅ KB document renamed: {rel_path}\n"
+                        f"New title: {new_title}\n"
+                        f"Knowledge base reloaded ({n_docs} documents). Changes are live immediately."
+                    )
+                else:
+                    reply = f"❌ Failed to rename KB document: {msg}"
+            else:
+                reply = "Usage: /kb_edit <relative_path> | <new_title> | <new_content>\nProvide at least a title or content to edit."
             result = _send_message(chat_id, reply)
             if not result["success"]:
                 print(f"SEND_FAILED: {result['error']}")
@@ -1153,32 +1224,6 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                         reply = f"❌ Failed to clear ratings: {exc}"
                         result = _send_message(chat_id, reply)
                         _save_session_transcript(session_id, sender, text, reply)
-
-        # US-11 state handlers for KB document content submission
-        state = get_user_state(chat_id)
-        awaiting_edit = state.get("awaiting_kb_edit")
-        awaiting_add = state.get("awaiting_kb_add")
-        if awaiting_edit or awaiting_add:
-            rel_path = awaiting_edit or awaiting_add
-            abs_path = resolve_kb_path(rel_path)
-            success, msg = write_kb_doc(rel_path, text)
-            if success:
-                n_docs = reload_docs()
-                state.pop("awaiting_kb_edit", None)
-                state.pop("awaiting_kb_add", None)
-                set_user_state(chat_id, state)
-                action = "updated" if awaiting_edit else "created"
-                reply = (
-                    f"✅ KB document {action}: {rel_path}\n"
-                    f"Knowledge base reloaded ({n_docs} documents). Changes are live immediately."
-                )
-            else:
-                reply = f"❌ Failed to write KB document: {msg}"
-            result = _send_message(chat_id, reply)
-            if not result["success"]:
-                print(f"SEND_FAILED: {result['error']}")
-            _save_session_transcript(session_id, sender, text, reply)
-            return Response(status_code=200)
 
         # в”Ђв”Ђ US-04: Document dispatch commands в”Ђв”Ђ
         # Handle requests for specific documents like "send me the campus map"

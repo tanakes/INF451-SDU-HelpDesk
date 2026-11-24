@@ -15,7 +15,7 @@ From your buda.im backup (`sprint5-unfinished-sdu-helpdesk-backup.tar.gz`):
 
 ## Local setup
 ```bash
-cd sdu-helpdesk-render
+cd INF451\sdu-helpdesk-render
 cp .env.example .env
 # edit .env with your BOT_TOKEN, NVIDIA_API_KEY, DATABASE_URL, STAFF_GROUP_CHAT_ID
 pip install -r requirements.txt

@@ -3,7 +3,7 @@
     "telegram": {
       "command": "python",
       "args": ["telegram_mcp_server.py"],
-      "cwd": "C:\\Users\\Ali\\Desktop\\coding-agent-projects\\vscode-agents\\sdu-helpdesk-render",
+      "cwd": "C:\\Users\\Ali\\Desktop\\coding-agent-projects\\vscode-agents\\INF451\\sdu-helpdesk-render",
       "env": {}
     }
   }
