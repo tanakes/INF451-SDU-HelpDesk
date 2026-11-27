@@ -14,11 +14,12 @@ Env vars:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
 from collections import OrderedDict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from threading import Lock
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response
@@ -60,6 +61,13 @@ from db import (
     get_ratings,
     get_rating_summary,
     get_rating_details,
+    create_deadline,
+    list_deadlines,
+    delete_deadline,
+    get_due_unnotified_deadlines,
+    mark_deadline_notified,
+    list_known_student_chat_ids,
+    get_full_analytics,
 )
 
 app = FastAPI(title="SDU Help Desk Bot")
@@ -120,7 +128,7 @@ def get_dispatch_resource(resource_id: str) -> dict | None:
 # Startup
 # ---------------------------------------------------------------------------
 @app.on_event("startup")
-def _startup():
+async def _startup():
     init_schema()
     missing = []
     if not BOT_TOKEN:
@@ -151,6 +159,11 @@ def _startup():
                 {"command": "kb_list", "description": "List KB documents (advisor only)"},
                 {"command": "kb_read", "description": "Read a KB document (advisor only)"},
                 {"command": "ratings", "description": "Show feedback ratings (staff only)"},
+                {"command": "deadline_add", "description": "Add a deadline reminder (advisor only)"},
+                {"command": "deadline_list", "description": "List upcoming deadlines (advisor only)"},
+                {"command": "deadline_remove", "description": "Remove a deadline (advisor only)"},
+                {"command": "my_deadlines", "description": "View upcoming academic deadlines"},
+                {"command": "stats", "description": "Help desk analytics & reports (staff only)"},
                 {"command": "help", "description": "Show help information"},
             ]
             httpx.post(
@@ -178,6 +191,104 @@ def _startup():
             )
         except Exception as exc:
             print(f"STARTUP WARNING: Failed to set webhook: {exc}")
+
+    try:
+        asyncio.create_task(_deadline_scheduler_loop())
+    except Exception as exc:
+        print(f"STARTUP WARNING: Failed to start deadline scheduler: {exc}")
+
+
+# ---------------------------------------------------------------------------
+# US-13: Deadline helpers & scheduler
+# ---------------------------------------------------------------------------
+def _parse_due_date_utc(raw: str) -> str | None:
+    """Parse YYYY-MM-DD, YYYY-MM-DD HH:MM, or ISO-8601 into YYYY-MM-DDTHH:MM:SSZ."""
+    s = (raw or "").strip()
+    if not s:
+        return None
+    for fmt, default_end in (
+        ("%Y-%m-%dT%H:%M:%SZ", False),
+        ("%Y-%m-%d %H:%M:%S", False),
+        ("%Y-%m-%d %H:%M", False),
+        ("%Y-%m-%d", True),
+    ):
+        try:
+            dt = datetime.strptime(s, fmt)
+            if default_end:
+                dt = dt.replace(hour=23, minute=59, second=0)
+            return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            continue
+    return None
+
+
+def _format_time_until(due_date_utc: str, now_dt: datetime | None = None) -> str:
+    now_dt = now_dt or datetime.now(timezone.utc)
+    try:
+        due_dt = datetime.strptime(due_date_utc, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return due_date_utc
+    diff = due_dt - now_dt
+    total_secs = int(diff.total_seconds())
+    if total_secs < 0:
+        return "overdue"
+    days = total_secs // 86400
+    hours = (total_secs % 86400) // 3600
+    if days > 0:
+        return f"in {days}d {hours}h"
+    mins = (total_secs % 3600) // 60
+    return f"in {hours}h {mins}m"
+
+
+def _dispatch_due_deadlines(window_hours: int = 24) -> int:
+    """Send Telegram reminders for unnotified deadlines due within window_hours."""
+    if not BOT_TOKEN:
+        return 0
+    now_dt = datetime.now(timezone.utc)
+    now_str = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    horizon_str = (now_dt + timedelta(hours=window_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    due = get_due_unnotified_deadlines(horizon_str)
+    if not due:
+        return 0
+
+    exclude = {STAFF_GROUP_CHAT_ID} if STAFF_GROUP_CHAT_ID else set()
+    sent_count = 0
+    for dl in due:
+        desc_line = f"\n\n{dl['description']}" if dl.get("description") else ""
+        msg = (
+            f"⏰ Academic Deadline Reminder\n\n"
+            f"{dl['title']}\n"
+            f"Due: {dl['due_date_utc']} ({_format_time_until(dl['due_date_utc'], now_dt)})"
+            f"{desc_line}"
+        )
+        targets = (
+            list_known_student_chat_ids(exclude_ids=exclude)
+            if dl.get("user_id") == "all"
+            else [dl["user_id"]]
+        )
+        for target in targets:
+            res = _send_message(target, msg)
+            if res.get("success"):
+                sent_count += 1
+        mark_deadline_notified(int(dl["id"]), now_str)
+    return sent_count
+
+
+async def _deadline_scheduler_loop():
+    """Background loop checking due deadlines every 60 seconds."""
+    await asyncio.sleep(5)
+    while True:
+        try:
+            await asyncio.to_thread(_dispatch_due_deadlines, 24)
+        except Exception as exc:
+            print(f"DEADLINE_SCHEDULER_ERROR: {exc}")
+        await asyncio.sleep(60)
+
+
+@app.get("/check-deadlines")
+async def check_deadlines_endpoint():
+    sent = await asyncio.to_thread(_dispatch_due_deadlines, 24)
+    return {"status": "ok", "reminders_sent": sent}
 
 
 # ---------------------------------------------------------------------------
@@ -345,6 +456,8 @@ HELP_MESSAGE = (
     "/tickets - Show open tickets (staff only)\n"
     "/resolve <ticket_id> <answer> - Resolve a ticket and notify the student (staff only)\n"
     "/summary - Show query analytics (staff only)\n"
+    "/stats - Full help desk analytics & reports (staff only)\n"
+    "/my_deadlines - View upcoming academic deadlines\n"
     "/help - Show this help\n\n"
     "Or just ask your question in Kazakh, Russian, or English."
 )
@@ -545,7 +658,7 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             head = head.split("@", 1)[0]
             text = head + ((" " + parts[1]) if len(parts) > 1 else "")
     lower = text.lower()
-    command = lower.split()[0] if lower.startswith("/") else ""
+    command = lower.split()[0].replace("-", "_") if lower.startswith("/") else ""
 
     session_id = get_current_session_id(chat_id)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1197,6 +1310,148 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             if not result["success"]:
                 print(f"SEND_FAILED: {result['error']}")
             _save_session_transcript(session_id, sender, "/ratings", reply)
+            return Response(status_code=200)
+
+        # US-13: /deadline_add <title> | <YYYY-MM-DD [HH:MM]> | [description] (advisor only)
+        if command == "/deadline_add":
+            if not _is_advisor(chat_id):
+                reply = "🔒 Access Restricted: Adding deadlines is only available to authorized advisors."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, text, reply)
+                return Response(status_code=200)
+            arg_str = text.split(None, 1)[1].strip() if len(text.split(None, 1)) > 1 else ""
+            parts = [p.strip() for p in arg_str.split("|", 2)]
+            if len(parts) < 2 or not parts[0] or not parts[1]:
+                reply = (
+                    "Usage: /deadline_add <title> | <YYYY-MM-DD [HH:MM]> | [description]\n\n"
+                    "Example: /deadline_add Tuition Payment | 2026-12-15 18:00 | Fall semester final deadline"
+                )
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, text, reply)
+                return Response(status_code=200)
+            title = parts[0]
+            due_utc = _parse_due_date_utc(parts[1])
+            if not due_utc:
+                reply = (
+                    "❌ Invalid date format. Use YYYY-MM-DD or YYYY-MM-DD HH:MM (UTC).\n\n"
+                    "Example: 2026-12-15 or 2026-12-15 18:00"
+                )
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, text, reply)
+                return Response(status_code=200)
+            desc = parts[2] if len(parts) > 2 else ""
+            rec = create_deadline(title=title, due_date_utc=due_utc, user_id="all", created_by=chat_id, description=desc)
+            reply = (
+                f"✅ Deadline #{rec['id']} scheduled\n\n"
+                f"Title: {rec['title']}\n"
+                f"Due: {rec['due_date_utc']}"
+            )
+            if desc:
+                reply += f"\nDetails: {desc}"
+            _send_message(chat_id, reply)
+            _save_session_transcript(session_id, sender, text, reply)
+            return Response(status_code=200)
+
+        # US-13: /deadline_list (advisor only)
+        if command == "/deadline_list":
+            if not _is_advisor(chat_id):
+                reply = "🔒 Access Restricted: Listing all deadlines is only available to authorized advisors."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, text, reply)
+                return Response(status_code=200)
+            items = list_deadlines(user_id=None, include_past=False)
+            if not items:
+                reply = "📅 No upcoming deadlines scheduled."
+            else:
+                lines = ["📅 Upcoming Scheduled Deadlines\n"]
+                for d in items:
+                    status = "✅ notified" if d.get("notified") else "⏳ pending"
+                    desc = f" — {d['description']}" if d.get("description") else ""
+                    lines.append(f"• #{d['id']} {d['title']} ({d['due_date_utc']}, {status}){desc}")
+                reply = "\n".join(lines)
+            _send_message(chat_id, reply)
+            _save_session_transcript(session_id, sender, text, reply)
+            return Response(status_code=200)
+
+        # US-13: /deadline_remove <id> (advisor only)
+        if command == "/deadline_remove":
+            if not _is_advisor(chat_id):
+                reply = "🔒 Access Restricted: Removing deadlines is only available to authorized advisors."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, text, reply)
+                return Response(status_code=200)
+            parts = text.split(None, 1)
+            if len(parts) < 2 or not parts[1].strip().isdigit():
+                reply = "Usage: /deadline_remove <id>\nExample: /deadline_remove 1"
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, text, reply)
+                return Response(status_code=200)
+            dl_id = int(parts[1].strip())
+            removed = delete_deadline(dl_id)
+            reply = f"✅ Deadline #{dl_id} removed." if removed else f"❌ Deadline #{dl_id} not found."
+            _send_message(chat_id, reply)
+            _save_session_transcript(session_id, sender, text, reply)
+            return Response(status_code=200)
+
+        # US-13: /my_deadlines (all users)
+        if command == "/my_deadlines":
+            items = list_deadlines(user_id=chat_id, include_past=False)
+            if not items:
+                reply = "📅 No upcoming academic deadlines right now."
+            else:
+                now_dt = datetime.now(timezone.utc)
+                lines = ["📅 Upcoming Academic Deadlines\n"]
+                for d in items:
+                    rem = _format_time_until(d["due_date_utc"], now_dt)
+                    desc = f"\n  {d['description']}" if d.get("description") else ""
+                    lines.append(f"• {d['title']}\n  Due: {d['due_date_utc']} ({rem}){desc}")
+                reply = "\n\n".join(lines)
+            _send_message(chat_id, reply)
+            _save_session_transcript(session_id, sender, text, reply)
+            return Response(status_code=200)
+
+        # US-14: /stats — Help Desk Analytics & Reports (staff only)
+        if command == "/stats":
+            if not _is_staff_chat(chat_id):
+                reply = "🔒 Access Restricted: Help desk analytics are only available inside the authorized staff group."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, text, reply)
+                return Response(status_code=200)
+            data = get_full_analytics()
+            q = data["queries"]
+            t = data["tickets"]
+            r = data["ratings"]
+
+            cat_lines = [f"• {k}: {v}" for k, v in q["top_categories"][:6]] or ["• None"]
+            lang_lines = [
+                f"• {k}: {v}"
+                for k, v in sorted(q["by_language"].items(), key=lambda x: (-x[1], str(x[0])))
+            ] or ["• None"]
+            unans_lines = [
+                f"• {' '.join(str(u.get('summary', '')).split())[:90]}"
+                for u in q["unanswered"][:3]
+            ] or ["• None"]
+
+            reply = (
+                "📈 SDU Help Desk Analytics & Report\n\n"
+                f"Inquiries: {q['total']} total ({q['answered']} answered, {q['answered_rate']}% coverage)\n\n"
+                "Top inquiry categories:\n"
+                + "\n".join(cat_lines)
+                + "\n\nLanguages:\n"
+                + "\n".join(lang_lines)
+                + f"\n\nEscalations & Tickets:\n"
+                f"• Total tickets: {t['total']}\n"
+                f"• Open: {t['open']}\n"
+                f"• Resolved: {t['resolved']}\n"
+                f"• Resolution rate: {t['resolution_rate']}%\n\n"
+                f"Student Feedback:\n"
+                f"• Total ratings: {r['total']} (👍 {r['up']} / 👎 {r['down']}, {r['positive_rate']}% positive)\n\n"
+                f"Scheduled Deadlines: {data['upcoming_deadlines']} upcoming\n\n"
+                "Recent unanswered inquiries:\n"
+                + "\n".join(unans_lines)
+            )
+            _send_message(chat_id, reply)
+            _save_session_transcript(session_id, sender, text, reply)
             return Response(status_code=200)
         state = get_user_state(chat_id)
         awaiting_feedback = state.get("awaiting_rating_feedback")

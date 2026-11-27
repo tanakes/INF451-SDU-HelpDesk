@@ -188,12 +188,28 @@ def init_schema() -> None:
                 )
                 """
             )
+            # Deadlines table for US-13
+            _db_exec(
+                """
+                CREATE TABLE IF NOT EXISTS deadlines (
+                    id SERIAL PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    description TEXT,
+                    due_date_utc TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    created_by TEXT NOT NULL,
+                    notified INTEGER DEFAULT 0,
+                    notified_at TEXT,
+                    created_at TEXT
+                )
+                """
+            )
             return
         except Exception:
             pass
 
     os.makedirs(DATA_DIR, exist_ok=True)
-    for name in ["query_log.json", "student_profiles.json", "tickets.json", "sessions.json", "user_state.json"]:
+    for name in ["query_log.json", "student_profiles.json", "tickets.json", "sessions.json", "user_state.json", "deadlines.json"]:
         if not os.path.exists(_path(name)):
             _save(name, [])
 
@@ -698,3 +714,241 @@ def kb_load_all() -> list[dict]:
     except Exception:
         pass
     return []
+
+
+# ---------------------------------------------------------------------------
+# US-13: Scheduled Deadline Reminders
+# ---------------------------------------------------------------------------
+def create_deadline(
+    title: str,
+    due_date_utc: str,
+    user_id: str = "all",
+    created_by: str = "system",
+    description: str = "",
+) -> dict:
+    """Create a deadline reminder and return the saved record."""
+    now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if _use_db:
+        try:
+            row = _db_exec(
+                """
+                INSERT INTO deadlines (title, description, due_date_utc, user_id, created_by, notified, created_at)
+                VALUES (%s, %s, %s, %s, %s, 0, %s)
+                RETURNING id
+                """,
+                (title, description, due_date_utc, str(user_id), str(created_by), now_utc),
+                fetch="one",
+            )
+            dl_id = row[0] if row else None
+            return {
+                "id": dl_id,
+                "title": title,
+                "description": description,
+                "due_date_utc": due_date_utc,
+                "user_id": str(user_id),
+                "created_by": str(created_by),
+                "notified": 0,
+                "notified_at": None,
+                "created_at": now_utc,
+            }
+        except Exception:
+            pass
+    rows = _load("deadlines.json")
+    next_id = max((int(r.get("id", 0)) for r in rows), default=0) + 1
+    record = {
+        "id": next_id,
+        "title": title,
+        "description": description,
+        "due_date_utc": due_date_utc,
+        "user_id": str(user_id),
+        "created_by": str(created_by),
+        "notified": 0,
+        "notified_at": None,
+        "created_at": now_utc,
+    }
+    rows.append(record)
+    _save("deadlines.json", rows)
+    return record
+
+
+def list_deadlines(user_id: str | None = None, include_past: bool = False) -> list[dict]:
+    """List deadlines sorted by due_date_utc.
+
+    When user_id is None, returns all deadlines (advisor view).
+    When user_id is provided, returns deadlines targeting that user_id or 'all'.
+    """
+    now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows: list[dict] = []
+    if _use_db:
+        try:
+            raw = _db_exec(
+                """
+                SELECT id, title, description, due_date_utc, user_id, created_by, notified, notified_at, created_at
+                FROM deadlines
+                ORDER BY due_date_utc ASC, id ASC
+                """,
+                fetch="all",
+            ) or []
+            rows = [
+                {
+                    "id": r[0],
+                    "title": r[1],
+                    "description": r[2] or "",
+                    "due_date_utc": r[3],
+                    "user_id": str(r[4]),
+                    "created_by": str(r[5]),
+                    "notified": int(r[6] or 0),
+                    "notified_at": r[7],
+                    "created_at": r[8],
+                }
+                for r in raw
+            ]
+        except Exception:
+            rows = []
+    if not rows and not _use_db:
+        rows = sorted(_load("deadlines.json"), key=lambda r: (r.get("due_date_utc", ""), int(r.get("id", 0))))
+
+    result = []
+    for r in rows:
+        if user_id is not None and str(r.get("user_id")) not in (str(user_id), "all"):
+            continue
+        if not include_past and (r.get("due_date_utc") or "") < now_utc:
+            continue
+        result.append(r)
+    return result
+
+
+def delete_deadline(deadline_id: int) -> bool:
+    """Delete a deadline by id. Returns True if a row was removed."""
+    if _use_db:
+        try:
+            row = _db_exec("DELETE FROM deadlines WHERE id=%s RETURNING id", (int(deadline_id),), fetch="one")
+            return bool(row)
+        except Exception:
+            pass
+    rows = _load("deadlines.json")
+    new_rows = [r for r in rows if int(r.get("id", -1)) != int(deadline_id)]
+    if len(new_rows) == len(rows):
+        return False
+    _save("deadlines.json", new_rows)
+    return True
+
+
+def get_due_unnotified_deadlines(horizon_utc: str) -> list[dict]:
+    """Return unnotified deadlines whose due_date_utc <= horizon_utc."""
+    all_items = list_deadlines(user_id=None, include_past=True)
+    return [
+        d for d in all_items
+        if int(d.get("notified", 0)) == 0 and (d.get("due_date_utc") or "") <= horizon_utc
+    ]
+
+
+def mark_deadline_notified(deadline_id: int, notified_at: str) -> None:
+    """Mark a deadline as notified."""
+    if _use_db:
+        try:
+            _db_exec(
+                "UPDATE deadlines SET notified=1, notified_at=%s WHERE id=%s",
+                (notified_at, int(deadline_id)),
+            )
+            return
+        except Exception:
+            pass
+    rows = _load("deadlines.json")
+    for r in rows:
+        if int(r.get("id", -1)) == int(deadline_id):
+            r["notified"] = 1
+            r["notified_at"] = notified_at
+    _save("deadlines.json", rows)
+
+
+def list_known_student_chat_ids(exclude_ids: set[str] | None = None) -> list[str]:
+    """Return distinct numeric Telegram chat IDs for known students."""
+    excluded = {str(x) for x in (exclude_ids or set())}
+    ids: set[str] = set()
+    if _use_db:
+        try:
+            for table, col in (("student_profiles", "user_id"), ("user_state", "user_id")):
+                rows = _db_exec(f"SELECT DISTINCT {col} FROM {table}", fetch="all") or []
+                for r in rows:
+                    cid = str(r[0] or "").strip()
+                    if cid and cid not in excluded and not cid.startswith("-"):
+                        ids.add(cid)
+        except Exception:
+            pass
+    else:
+        for fname in ("student_profiles.json", "user_state.json"):
+            for r in _load(fname):
+                cid = str(r.get("user_id") or "").strip()
+                if cid and cid not in excluded and not cid.startswith("-"):
+                    ids.add(cid)
+    return sorted(ids)
+
+
+# ---------------------------------------------------------------------------
+# US-14: Help Desk Analytics & Reports
+# ---------------------------------------------------------------------------
+def get_ticket_analytics() -> dict:
+    """Return ticket volume and resolution rate statistics."""
+    rows: list[dict] = []
+    if _use_db:
+        try:
+            raw = _db_exec("SELECT status FROM tickets", fetch="all") or []
+            rows = [{"status": r[0]} for r in raw]
+        except Exception:
+            rows = []
+    if not rows and not _use_db:
+        rows = _load("tickets.json")
+
+    total = len(rows)
+    resolved = sum(1 for r in rows if str(r.get("status", "")).lower() == "resolved")
+    open_count = total - resolved
+    rate = round((resolved / total) * 100.0, 1) if total > 0 else 0.0
+    return {
+        "total": total,
+        "open": open_count,
+        "resolved": resolved,
+        "resolution_rate": rate,
+    }
+
+
+def get_full_analytics() -> dict:
+    """Return combined query, ticket, rating, and deadline analytics for US-14."""
+    q_stats = get_query_log_summary(limit_recent=5)
+    t_stats = get_ticket_analytics()
+    r_stats = get_rating_summary()
+    upcoming = list_deadlines(user_id=None, include_past=False)
+
+    q_total = q_stats.get("total", 0)
+    by_outcome = q_stats.get("by_outcome", {})
+    answered = by_outcome.get("answered", 0)
+    answered_rate = round((answered / q_total) * 100.0, 1) if q_total > 0 else 0.0
+
+    r_total = r_stats.get("total", 0)
+    r_up = r_stats.get("up", 0)
+    positive_rate = round((r_up / r_total) * 100.0, 1) if r_total > 0 else 0.0
+
+    top_categories = sorted(
+        q_stats.get("by_category", {}).items(),
+        key=lambda x: (-x[1], str(x[0])),
+    )
+
+    return {
+        "queries": {
+            "total": q_total,
+            "answered": answered,
+            "answered_rate": answered_rate,
+            "by_outcome": by_outcome,
+            "top_categories": top_categories,
+            "by_language": q_stats.get("by_language", {}),
+            "unanswered": q_stats.get("unanswered", []),
+        },
+        "tickets": t_stats,
+        "ratings": {
+            "total": r_total,
+            "up": r_up,
+            "down": r_stats.get("down", 0),
+            "positive_rate": positive_rate,
+        },
+        "upcoming_deadlines": len(upcoming),
+    }
