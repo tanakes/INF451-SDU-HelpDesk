@@ -9,11 +9,13 @@ services:
         fromDatabase:
           name: sdu-helpdesk-db
           property: connectionString
-      - key: GEMINI_API_KEY
+      - key: NVIDIA_API_KEY
         sync: false
       - key: BOT_TOKEN
         sync: false
       - key: WEBHOOK_SECRET
+        sync: false
+      - key: ADMIN_TOKEN
         sync: false
       - key: STAFF_GROUP_CHAT_ID
         sync: false

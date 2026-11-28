@@ -17,7 +17,7 @@ From your buda.im backup (`sprint5-unfinished-sdu-helpdesk-backup.tar.gz`):
 ```bash
 cd INF451\sdu-helpdesk-render
 cp .env.example .env
-# edit .env with your BOT_TOKEN, NVIDIA_API_KEY, DATABASE_URL, STAFF_GROUP_CHAT_ID
+# edit .env with your BOT_TOKEN, NVIDIA_API_KEY, DATABASE_URL, STAFF_GROUP_CHAT_ID, and optional ADMIN_TOKEN
 pip install -r requirements.txt
 uvicorn main:app --host 0.0.0.0 --port 8000
 ```
@@ -28,24 +28,22 @@ Option A — Manual (recommended, API is limited for DB creation):
 - Create a Web Service → connect GitHub repo `tanakes/INF451-SDU-HelpDesk`
   - Build command: `pip install -r requirements.txt`
   - Start command: `uvicorn main:app --host 0.0.0.0 --port $PORT`
-- Add env vars: `BOT_TOKEN`, `NVIDIA_API_KEY`, `DATABASE_URL`, `STAFF_GROUP_CHAT_ID` (= `tsk2V5TyqHMpUCevygQ`)
-- Optional: `WEBHOOK_SECRET`
+- Add env vars: `BOT_TOKEN`, `NVIDIA_API_KEY`, `DATABASE_URL`, `STAFF_GROUP_CHAT_ID` (your private staff group)
+- Optional: `WEBHOOK_SECRET`, `ADMIN_TOKEN` (protects `/debug`, `/test_send`, `/check_deadlines`; falls back to `WEBHOOK_SECRET`)
 
 Option B — Render Blueprint:
 - Push this folder to GitHub
 - In Render: "Blueprint" → connect repo → it reads `render.yaml`
-- Set `BOT_TOKEN`, `NVIDIA_API_KEY`, `DATABASE_URL`, `WEBHOOK_SECRET`, `STAFF_GROUP_CHAT_ID` as env vars
+- Set `BOT_TOKEN`, `NVIDIA_API_KEY`, `DATABASE_URL`, `WEBHOOK_SECRET`, `STAFF_GROUP_CHAT_ID`, and optionally `ADMIN_TOKEN` as env vars
 
 ## Set the Telegram webhook
-Once deployed at `https://your-app.onrender.com`, set the webhook:
+The app sets the webhook on startup from `RENDER_EXTERNAL_URL`. To set it manually:
 ```bash
 curl -X POST "https://api.telegram.org/bot<BOT_TOKEN>/setWebhook" \
-     -d url="https://your-app.onrender.com/webhook/<BOT_TOKEN>"
+     -H "Content-Type: application/json" \
+     -d '{"url":"https://your-app.onrender.com/webhook","allowed_updates":["message"]}'
 ```
-Optional secret token:
-```
-.../setWebhook?url=...&secret_token=<WEBHOOK_SECRET>
-```
+Add `"secret_token":"<WEBHOOK_SECRET>"` to the JSON body when `WEBHOOK_SECRET` is configured.
 
 ## Free-tier caveat (Render)
 Render's free web service spins down after ~15 min inactivity. The first Telegram message after a spin-down may be delayed ~20–40 s (cold start). Options:
@@ -59,5 +57,24 @@ Render's free web service spins down after ~15 min inactivity. The first Telegra
 | `NVIDIA_API_KEY` | yes | From https://integrate.api.nvidia.com |
 | `DATABASE_URL` | yes | Render Postgres connection string |
 | `WEBHOOK_SECRET` | no | Secret token Telegram sends for webhook verification |
-| `STAFF_GROUP_CHAT_ID` | no | Authorized staff group chat ID (default from SOUL.md) |
+| `ADMIN_TOKEN` | no | Shared secret for admin-only HTTP endpoints; falls back to `WEBHOOK_SECRET` |
+| `STAFF_GROUP_CHAT_ID` | yes for staff commands | Authorized private staff group; advisor commands are rejected in DMs |
 | `PORT` | no | Set by Render automatically |
+
+## Commands
+
+All Telegram command names use underscores. Hyphenated spellings such as `/deadline-add` are rejected.
+
+Public:
+
+- `/start`, `/menu`, `/help`, `/profile`, `/advisor`, `/rate`, `/my_deadlines`, `/new`
+
+Staff group only:
+
+- `/tickets`, `/resolve`, `/summary`, `/ratings`, `/stats`
+- `/kb_add`, `/kb_edit`, `/kb_list`, `/kb_read`, `/kb_remove`
+- `/deadline_add`, `/deadline_list`, `/deadline_remove`
+
+`/deadline_add <title> | <YYYY-MM-DD [HH:MM]> | [description]` schedules a reminder. Deadlines due within 24 hours are dispatched once to known student chats; the staff group is excluded.
+
+Admin-only HTTP endpoints require header `x-admin-token`: `/debug`, `/test_send`, `/check_deadlines`. Without `ADMIN_TOKEN` or `WEBHOOK_SECRET` they return 503.

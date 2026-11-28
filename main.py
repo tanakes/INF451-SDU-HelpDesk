@@ -1,16 +1,15 @@
 ﻿"""SDU Help Desk Bot — Telegram webhook server for Render.
 
-Implements User Stories US-01 through US-10 (Sprints 1-5).
-
 Endpoints:
-  GET  /          health check
-  GET  /debug     check env var status
-  GET  /test-send test _send_message
-  POST /webhook   Telegram webhook entry point
+  GET  /               health check
+  GET  /debug          admin-only env status
+  GET  /test_send      admin-only test of _send_message
+  GET  /check_deadlines admin-only deadline dispatch
+  POST /webhook        Telegram webhook entry point
 
 Env vars:
-  BOT_TOKEN, NVIDIA_API_KEY, STAFF_GROUP_CHAT_ID, WEBHOOK_SECRET,
-  PORT (set by Render)
+  BOT_TOKEN, NVIDIA_API_KEY, DATABASE_URL, STAFF_GROUP_CHAT_ID,
+  WEBHOOK_SECRET, ADMIN_TOKEN (optional), PORT (set by Render)
 """
 from __future__ import annotations
 
@@ -74,10 +73,8 @@ app = FastAPI(title="SDU Help Desk Bot")
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "")
+ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
 STAFF_GROUP_CHAT_ID = os.environ.get("STAFF_GROUP_CHAT_ID", "")
-ADVISOR_CHAT_IDS = [
-    cid.strip() for cid in os.environ.get("ADVISOR_CHAT_IDS", "7719702798").split(",") if cid.strip()
-]
 BOT_USERNAME = os.environ.get("BOT_USERNAME", "rnd_sdu_help_desk_bot").lstrip("@")
 NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")
 PORT = int(os.environ.get("PORT", "8000"))
@@ -86,9 +83,34 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 TELEGRAM_API = "https://api.telegram.org/bot{token}/{method}"
 
+BOT_COMMANDS = [
+    {"command": "start", "description": "Start the bot and show welcome menu"},
+    {"command": "menu", "description": "Show topic menu"},
+    {"command": "new", "description": "Start a new chat session"},
+    {"command": "profile", "description": "View or set your academic profile"},
+    {"command": "advisor", "description": "Escalate to a human advisor"},
+    {"command": "tickets", "description": "Show open tickets (staff group only)"},
+    {"command": "resolve", "description": "Resolve/answer a ticket (staff group only)"},
+    {"command": "summary", "description": "Show query analytics (staff group only)"},
+    {"command": "rate", "description": "Rate the last bot answer (up/down)"},
+    {"command": "kb_edit", "description": "Edit a KB document (staff group only)"},
+    {"command": "kb_add", "description": "Add a new KB document/fact (staff group only)"},
+    {"command": "kb_remove", "description": "Remove a KB document (staff group only)"},
+    {"command": "kb_list", "description": "List KB documents (staff group only)"},
+    {"command": "kb_read", "description": "Read a KB document (staff group only)"},
+    {"command": "ratings", "description": "Show feedback ratings (staff group only)"},
+    {"command": "deadline_add", "description": "Add a deadline reminder (staff group only)"},
+    {"command": "deadline_list", "description": "List upcoming deadlines (staff group only)"},
+    {"command": "deadline_remove", "description": "Remove a deadline (staff group only)"},
+    {"command": "my_deadlines", "description": "View upcoming academic deadlines"},
+    {"command": "stats", "description": "Help desk analytics & reports (staff group only)"},
+    {"command": "help", "description": "Show help information"},
+]
+
 _SEEN_UPDATE_IDS: "OrderedDict[int, bool]" = OrderedDict()
 _SEEN_MESSAGE_KEYS: "OrderedDict[str, bool]" = OrderedDict()
 _SEEN_LOCK = Lock()
+_DISPATCH_LOCK = Lock()
 _MAX_SEEN = 5000
 
 
@@ -100,6 +122,14 @@ def _mark_seen(store: "OrderedDict", key, max_size: int = _MAX_SEEN) -> bool:
         while len(store) > max_size:
             store.popitem(last=False)
     return False
+
+
+def _require_admin(request: Request) -> None:
+    expected = ADMIN_TOKEN or WEBHOOK_SECRET
+    if not expected:
+        raise HTTPException(status_code=503, detail="admin endpoints disabled")
+    if request.headers.get("x-admin-token") != expected:
+        raise HTTPException(status_code=401, detail="unauthorized")
 
 
 # ---------------------------------------------------------------------------
@@ -140,35 +170,11 @@ async def _startup():
     else:
         print("STARTUP: All required env vars are set")
 
-    # Set Telegram bot commands
     if BOT_TOKEN:
         try:
-            cmds = [
-                {"command": "start", "description": "Start the bot and show welcome menu"},
-                {"command": "menu", "description": "Show topic menu"},
-                {"command": "new", "description": "Start a new chat session"},
-                {"command": "profile", "description": "View or set your academic profile"},
-                {"command": "advisor", "description": "Escalate to a human advisor"},
-                {"command": "tickets", "description": "Show open tickets (staff only)"},
-                {"command": "resolve", "description": "Resolve/answer a ticket (staff only)"},
-                {"command": "summary", "description": "Show query analytics (staff only)"},
-                {"command": "rate", "description": "Rate the last bot answer (up/down)"},
-                {"command": "kb_edit", "description": "Edit a KB document (advisor only)"},
-                {"command": "kb_add", "description": "Add a new KB document/fact (advisor only)"},
-                {"command": "kb_remove", "description": "Remove a KB document (advisor only)"},
-                {"command": "kb_list", "description": "List KB documents (advisor only)"},
-                {"command": "kb_read", "description": "Read a KB document (advisor only)"},
-                {"command": "ratings", "description": "Show feedback ratings (staff only)"},
-                {"command": "deadline_add", "description": "Add a deadline reminder (advisor only)"},
-                {"command": "deadline_list", "description": "List upcoming deadlines (advisor only)"},
-                {"command": "deadline_remove", "description": "Remove a deadline (advisor only)"},
-                {"command": "my_deadlines", "description": "View upcoming academic deadlines"},
-                {"command": "stats", "description": "Help desk analytics & reports (staff only)"},
-                {"command": "help", "description": "Show help information"},
-            ]
             httpx.post(
                 TELEGRAM_API.format(token=BOT_TOKEN, method="setMyCommands"),
-                json={"commands": cmds},
+                json={"commands": BOT_COMMANDS},
                 timeout=15,
             )
         except Exception:
@@ -231,9 +237,10 @@ def _format_time_until(due_date_utc: str, now_dt: datetime | None = None) -> str
     except (ValueError, AttributeError):
         return due_date_utc
     diff = due_dt - now_dt
-    total_secs = int(diff.total_seconds())
-    if total_secs < 0:
+    seconds = diff.total_seconds()
+    if seconds < 0:
         return "overdue"
+    total_secs = int(seconds)
     days = total_secs // 86400
     hours = (total_secs % 86400) // 3600
     if days > 0:
@@ -243,6 +250,11 @@ def _format_time_until(due_date_utc: str, now_dt: datetime | None = None) -> str
 
 
 def _dispatch_due_deadlines(window_hours: int = 24) -> int:
+    with _DISPATCH_LOCK:
+        return _dispatch_due_deadlines_locked(window_hours)
+
+
+def _dispatch_due_deadlines_locked(window_hours: int) -> int:
     """Send Telegram reminders for unnotified deadlines due within window_hours."""
     if not BOT_TOKEN:
         return 0
@@ -287,8 +299,9 @@ async def _deadline_scheduler_loop():
         await asyncio.sleep(60)
 
 
-@app.get("/check-deadlines")
-async def check_deadlines_endpoint():
+@app.get("/check_deadlines")
+async def check_deadlines_endpoint(request: Request):
+    _require_admin(request)
     sent = await asyncio.to_thread(_dispatch_due_deadlines, 24)
     return {"status": "ok", "reminders_sent": sent}
 
@@ -302,10 +315,10 @@ async def health():
 
 
 @app.get("/debug")
-async def debug():
+async def debug(request: Request):
+    _require_admin(request)
     return {
         "bot_token_set": bool(BOT_TOKEN),
-        "bot_token_prefix": BOT_TOKEN[:10] + "..." if BOT_TOKEN else None,
         "nvidia_api_key_set": bool(NVIDIA_API_KEY),
         "staff_group_chat_id": STAFF_GROUP_CHAT_ID or None,
         "webhook_secret_set": bool(WEBHOOK_SECRET),
@@ -315,8 +328,9 @@ async def debug():
     }
 
 
-@app.get("/test-send")
-async def test_send():
+@app.get("/test_send")
+async def test_send(request: Request):
+    _require_admin(request)
     if not BOT_TOKEN:
         return {"error": "BOT_TOKEN not set"}
     payload = {"chat_id": 987654321, "text": "Test from SDU Help Desk Bot"}
@@ -334,12 +348,12 @@ async def test_send():
 @app.get("/static/{path:path}")
 async def static_file(path: str):
     """Serve static files (e.g. campus map) so Telegram can fetch them via URL."""
-    base = os.path.realpath(BASE_DIR)
-    file_path = os.path.realpath(os.path.join(base, path))
     try:
+        base = os.path.realpath(BASE_DIR)
+        file_path = os.path.realpath(os.path.join(base, path))
         inside_base = os.path.commonpath([base, file_path]) == base
-    except ValueError:
-        inside_base = False
+    except (ValueError, OSError):
+        raise HTTPException(status_code=404, detail="File not found")
     if not inside_base or not os.path.isfile(file_path):
         raise HTTPException(status_code=404, detail="File not found")
     return FileResponse(file_path)
@@ -460,10 +474,10 @@ HELP_MESSAGE = (
     "/new - Start a new chat session\n"
     "/profile - View or set your academic profile\n"
     "/advisor - Escalate to a human advisor\n"
-    "/tickets - Show open tickets (staff only)\n"
-    "/resolve <ticket_id> <answer> - Resolve a ticket and notify the student (staff only)\n"
-    "/summary - Show query analytics (staff only)\n"
-    "/stats - Full help desk analytics & reports (staff only)\n"
+    "/tickets - Show open tickets (staff group only)\n"
+    "/resolve <ticket_id> <answer> - Resolve a ticket and notify the student (staff group only)\n"
+    "/summary - Show query analytics (staff group only)\n"
+    "/stats - Full help desk analytics & reports (staff group only)\n"
     "/my_deadlines - View upcoming academic deadlines\n"
     "/help - Show this help\n\n"
     "Or just ask your question in Kazakh, Russian, or English."
@@ -484,10 +498,6 @@ def _format_dispatch_resource(r: dict) -> str:
 
 def _is_staff_chat(chat_id: str | int) -> bool:
     return bool(STAFF_GROUP_CHAT_ID) and str(chat_id) == str(STAFF_GROUP_CHAT_ID)
-
-
-def _is_advisor(chat_id: str | int) -> bool:
-    return str(chat_id) in ADVISOR_CHAT_IDS or _is_staff_chat(chat_id)
 
 
 def _parse_profile_text(text: str) -> dict:
@@ -665,7 +675,7 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             head = head.split("@", 1)[0]
             text = head + ((" " + parts[1]) if len(parts) > 1 else "")
     lower = text.lower()
-    command = lower.split()[0].replace("-", "_") if lower.startswith("/") else ""
+    command = lower.split()[0] if lower.startswith("/") else ""
 
     session_id = get_current_session_id(chat_id)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -676,6 +686,15 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
         is_command = lower.startswith("/")
         mentions_bot = f"@{BOT_USERNAME}" in raw_text
         if not is_command and not mentions_bot:
+            return Response(status_code=200)
+
+    if command.startswith("/") and "-" in command:
+        corrected = command.replace("-", "_")
+        if corrected in {
+            "/kb_edit", "/kb_add", "/kb_remove", "/kb_list", "/kb_read",
+            "/deadline_add", "/deadline_list", "/deadline_remove", "/my_deadlines",
+        }:
+            _send_message(chat_id, f"Use {corrected} — command names use underscores, not hyphens.")
             return Response(status_code=200)
 
     try:
@@ -791,7 +810,7 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             _save_session_transcript(session_id, sender, text, reply)
             return Response(status_code=200)
 
-        # /tickets command (staff only)
+        # /tickets command (staff group only)
         if command == "/tickets":
             if not _is_staff_chat(chat_id):
                 reply = "🔒 Access Restricted: This command is only available inside the authorized staff group."
@@ -817,7 +836,7 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             _save_session_transcript(session_id, sender, "/tickets", reply)
             return Response(status_code=200)
 
-        # /resolve command (staff only): answer and close a ticket
+        # /resolve command (staff group only): answer and close a ticket
         if command in ("/resolve", "/answer", "/close"):
             if not _is_staff_chat(chat_id):
                 reply = "🔒 Access Restricted: This command is only available inside the authorized staff group."
@@ -876,7 +895,7 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             log_query(now, "Other / Not covered", "English", "answered", f"Staff resolved ticket {ticket_id}")
             return Response(status_code=200)
 
-        # /summary command (staff only)
+        # /summary command (staff group only)
         if command == "/summary":
             if not _is_staff_chat(chat_id):
                 reply = "🔒 Access Restricted: This command is only available inside the authorized staff group."
@@ -926,8 +945,8 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
 
         # US-11: /kb_edit <path> — advisor edits an existing KB document
         if command == "/kb_edit":
-            if not _is_advisor(chat_id):
-                reply = "🔒 Access Restricted: KB editing is only available to authorized advisors."
+            if not _is_staff_chat(chat_id):
+                reply = "🔒 Access Restricted: KB editing is only available inside the authorized staff group."
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, "/kb_edit", reply)
                 return Response(status_code=200)
@@ -1032,8 +1051,8 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
 
         # US-11: /kb_remove <path> — advisor removes a KB document
         if command == "/kb_remove":
-            if not _is_advisor(chat_id):
-                reply = "🔒 Access Restricted: KB removal is only available to authorized advisors."
+            if not _is_staff_chat(chat_id):
+                reply = "🔒 Access Restricted: KB removal is only available inside the authorized staff group."
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, "/kb_remove", reply)
                 return Response(status_code=200)
@@ -1066,8 +1085,8 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
         # US-11: /kb_add <title> | <content> | [path] — advisor adds a KB fact/doc.
         # If path omitted, saves to advisor_defined/ with slug from title.
         if command == "/kb_add":
-            if not _is_advisor(chat_id):
-                reply = "🔒 Access Restricted: KB editing is only available to authorized advisors."
+            if not _is_staff_chat(chat_id):
+                reply = "🔒 Access Restricted: KB editing is only available inside the authorized staff group."
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, "/kb_add", reply)
                 return Response(status_code=200)
@@ -1110,10 +1129,9 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             _save_session_transcript(session_id, sender, "/kb_add", reply)
             return Response(status_code=200)
 
-        # US-11: /kb_list — list available KB documents (advisor only)
         if command == "/kb_list":
-            if not _is_advisor(chat_id):
-                reply = "🔒 Access Restricted: KB listing is only available to authorized advisors."
+            if not _is_staff_chat(chat_id):
+                reply = "🔒 Access Restricted: KB listing is only available inside the authorized staff group."
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, "/kb_list", reply)
                 return Response(status_code=200)
@@ -1133,8 +1151,8 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
 
         # US-11: /kb_read <path> — advisor reads a KB document
         if command == "/kb_read":
-            if not _is_advisor(chat_id):
-                reply = "🔒 Access Restricted: KB reading is only available to authorized advisors."
+            if not _is_staff_chat(chat_id):
+                reply = "🔒 Access Restricted: KB reading is only available inside the authorized staff group."
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, "/kb_read", reply)
                 return Response(status_code=200)
@@ -1319,10 +1337,9 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             _save_session_transcript(session_id, sender, "/ratings", reply)
             return Response(status_code=200)
 
-        # US-13: /deadline_add <title> | <YYYY-MM-DD [HH:MM]> | [description] (advisor only)
         if command == "/deadline_add":
-            if not _is_advisor(chat_id):
-                reply = "🔒 Access Restricted: Adding deadlines is only available to authorized advisors."
+            if not _is_staff_chat(chat_id):
+                reply = "🔒 Access Restricted: Adding deadlines is only available inside the authorized staff group."
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, text, reply)
                 return Response(status_code=200)
@@ -1359,10 +1376,9 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             _save_session_transcript(session_id, sender, text, reply)
             return Response(status_code=200)
 
-        # US-13: /deadline_list (advisor only)
         if command == "/deadline_list":
-            if not _is_advisor(chat_id):
-                reply = "🔒 Access Restricted: Listing all deadlines is only available to authorized advisors."
+            if not _is_staff_chat(chat_id):
+                reply = "🔒 Access Restricted: Listing all deadlines is only available inside the authorized staff group."
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, text, reply)
                 return Response(status_code=200)
@@ -1380,10 +1396,9 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             _save_session_transcript(session_id, sender, text, reply)
             return Response(status_code=200)
 
-        # US-13: /deadline_remove <id> (advisor only)
         if command == "/deadline_remove":
-            if not _is_advisor(chat_id):
-                reply = "🔒 Access Restricted: Removing deadlines is only available to authorized advisors."
+            if not _is_staff_chat(chat_id):
+                reply = "🔒 Access Restricted: Removing deadlines is only available inside the authorized staff group."
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, text, reply)
                 return Response(status_code=200)
@@ -1417,7 +1432,6 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             _save_session_transcript(session_id, sender, text, reply)
             return Response(status_code=200)
 
-        # US-14: /stats — Help Desk Analytics & Reports (staff only)
         if command == "/stats":
             if not _is_staff_chat(chat_id):
                 reply = "🔒 Access Restricted: Help desk analytics are only available inside the authorized staff group."

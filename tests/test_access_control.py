@@ -17,22 +17,22 @@ class _Env:
 
 
 def test_is_staff_chat_true_for_staff_group(monkeypatch):
-    monkeypatch.setattr("main.STAFF_GROUP_CHAT_ID", "-1004460190785")
-    assert _is_staff_chat("-1004460190785") is True
-    assert _is_staff_chat(-1004460190785) is True
+    monkeypatch.setattr("main.STAFF_GROUP_CHAT_ID", "-1001234567890")
+    assert _is_staff_chat("-1001234567890") is True
+    assert _is_staff_chat(-1001234567890) is True
 
 
 def test_is_staff_chat_false_for_dm(monkeypatch):
-    monkeypatch.setattr("main.STAFF_GROUP_CHAT_ID", "-1004460190785")
-    assert _is_staff_chat("7719702798") is False
-    assert _is_staff_chat(7719702798) is False
+    monkeypatch.setattr("main.STAFF_GROUP_CHAT_ID", "-1001234567890")
+    assert _is_staff_chat("123456789") is False
+    assert _is_staff_chat(123456789) is False
 
 
 def test_is_staff_chat_false_when_not_configured(monkeypatch):
     monkeypatch.setattr("main.STAFF_GROUP_CHAT_ID", "")
-    assert _is_staff_chat("-1004460190785") is False
+    assert _is_staff_chat("-1001234567890") is False
 
 
 def test_is_staff_chat_false_for_none(monkeypatch):
-    monkeypatch.setattr("main.STAFF_GROUP_CHAT_ID", "-1004460190785")
+    monkeypatch.setattr("main.STAFF_GROUP_CHAT_ID", "-1001234567890")
     assert _is_staff_chat(None) is False

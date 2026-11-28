@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -24,8 +26,8 @@ def test_deadline_crud_and_due_filter(isolated_db):
     future_due = (datetime.now(timezone.utc) + timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
     far_due = (datetime.now(timezone.utc) + timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    d1 = db.create_deadline("Tuition Payment", future_due, user_id="all", created_by="7719702798", description="Fall deadline")
-    d2 = db.create_deadline("Final Exams", far_due, user_id="12345", created_by="7719702798")
+    d1 = db.create_deadline("Tuition Payment", future_due, user_id="all", created_by="123456789", description="Fall deadline")
+    d2 = db.create_deadline("Final Exams", far_due, user_id="12345", created_by="123456789")
 
     assert d1["id"] == 1
     assert d2["id"] == 2
@@ -83,6 +85,8 @@ def test_format_time_until_accepts_offset_timestamps():
     assert main._format_time_until("2026-12-01T00:00:00+00:00", now) == "in 2d 0h"
     assert main._format_time_until("2026-12-01T00:00:00Z", now) == "in 2d 0h"
     assert main._format_time_until("2026-11-28T00:00:00+00:00", now) == "overdue"
+    sub_second_past = (now - timedelta(microseconds=500000)).isoformat().replace("+00:00", "Z")
+    assert main._format_time_until(sub_second_past, now) == "overdue"
 
 
 def test_webhook_deadlines_and_stats(isolated_db, monkeypatch):
@@ -94,57 +98,130 @@ def test_webhook_deadlines_and_stats(isolated_db, monkeypatch):
 
     monkeypatch.setattr(main, "_send_message", fake_send)
     monkeypatch.setattr(main, "WEBHOOK_SECRET", "")
-    monkeypatch.setattr(main, "STAFF_GROUP_CHAT_ID", "-1004460190785")
-    monkeypatch.setattr(main, "ADVISOR_CHAT_IDS", ["7719702798"])
+    monkeypatch.setattr(main, "STAFF_GROUP_CHAT_ID", "-1001234567890")
 
     client = TestClient(main.app)
+    staff_chat = {"id": -1001234567890, "type": "supergroup", "title": "Staff"}
+    dm_chat = {"id": 99999, "type": "private", "first_name": "Student"}
+    old_advisor_dm = {"id": 123456789, "type": "private", "first_name": "Old advisor"}
 
-    # Non-advisor cannot add deadline
-    r = client.post("/webhook", json={
-        "update_id": 1001,
-        "message": {"message_id": 1, "chat": {"id": 99999, "type": "private", "first_name": "Stu"}, "text": "/deadline_add Test | 2026-12-20"},
-    })
+    def post(update_id, chat, text):
+        return client.post("/webhook", json={
+            "update_id": update_id,
+            "message": {"message_id": update_id, "chat": chat, "text": text},
+        })
+
+    r = post(1001, dm_chat, "/deadline_add Test | 2026-12-20")
     assert r.status_code == 200
     assert "Access Restricted" in sent_messages[-1][1]
 
-    # Advisor adds deadline using hyphenated command /deadline-add
-    r = client.post("/webhook", json={
-        "update_id": 1002,
-        "message": {"message_id": 2, "chat": {"id": 7719702798, "type": "private", "first_name": "Adv"}, "text": "/deadline-add Course Add/Drop | 2026-12-20 18:00 | Portal closes"},
-    })
+    r = post(1002, old_advisor_dm, "/deadline_add Test | 2026-12-20")
+    assert r.status_code == 200
+    assert "Access Restricted" in sent_messages[-1][1]
+
+    r = post(1003, staff_chat, "/deadline-add Course Add/Drop | 2026-12-20 18:00")
+    assert r.status_code == 200
+    assert "Use /deadline_add" in sent_messages[-1][1]
+    assert db.list_deadlines(user_id=None) == []
+
+    r = post(1004, staff_chat, "/deadline_add Course Add/Drop | 2026-12-20 18:00 | Portal closes")
     assert r.status_code == 200
     assert "Deadline #1 scheduled" in sent_messages[-1][1]
     assert "Course Add/Drop" in sent_messages[-1][1]
 
-    # Student views /my_deadlines
-    r = client.post("/webhook", json={
-        "update_id": 1003,
-        "message": {"message_id": 3, "chat": {"id": 99999, "type": "private", "first_name": "Stu"}, "text": "/my_deadlines"},
-    })
+    r = post(1005, staff_chat, "/deadline_list")
+    assert r.status_code == 200
+    assert "#1 Course Add/Drop" in sent_messages[-1][1]
+
+    r = post(1006, dm_chat, "/my_deadlines")
     assert r.status_code == 200
     assert "Course Add/Drop" in sent_messages[-1][1]
 
-    # Student blocked from /stats in DM
-    r = client.post("/webhook", json={
-        "update_id": 1004,
-        "message": {"message_id": 4, "chat": {"id": 99999, "type": "private", "first_name": "Stu"}, "text": "/stats"},
-    })
+    r = post(1007, dm_chat, "/stats")
     assert r.status_code == 200
     assert "Access Restricted" in sent_messages[-1][1]
 
-    # Staff runs /stats in staff group
-    r = client.post("/webhook", json={
-        "update_id": 1005,
-        "message": {"message_id": 5, "chat": {"id": -1004460190785, "type": "supergroup", "title": "Staff"}, "text": "/stats"},
-    })
+    r = post(1008, staff_chat, "/stats")
     assert r.status_code == 200
     assert "SDU Help Desk Analytics & Report" in sent_messages[-1][1]
     assert "Scheduled Deadlines: 1 upcoming" in sent_messages[-1][1]
 
-    # Advisor removes deadline
-    r = client.post("/webhook", json={
-        "update_id": 1006,
-        "message": {"message_id": 6, "chat": {"id": 7719702798, "type": "private", "first_name": "Adv"}, "text": "/deadline_remove 1"},
-    })
+    r = post(1009, staff_chat, "/deadline_remove 1")
     assert r.status_code == 200
     assert "Deadline #1 removed" in sent_messages[-1][1]
+    assert db.list_deadlines(user_id=None) == []
+
+
+def test_due_deadline_dispatch_notifies_students_only_once(isolated_db, monkeypatch):
+    due = (datetime.now(timezone.utc) + timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    db.create_deadline("Reminder test", due, user_id="all", created_by="-1001234567890")
+
+    sent = []
+
+    def fake_send(chat_id, text):
+        sent.append(str(chat_id))
+        return {"success": True}
+
+    monkeypatch.setattr(main, "BOT_TOKEN", "test-token")
+    monkeypatch.setattr(main, "STAFF_GROUP_CHAT_ID", "-1001234567890")
+    monkeypatch.setattr(main, "_send_message", fake_send)
+    monkeypatch.setattr(
+        main,
+        "list_known_student_chat_ids",
+        lambda exclude_ids=None: [
+            chat for chat in ("111", "222", "-1001234567890")
+            if chat not in (exclude_ids or set())
+        ],
+    )
+
+    count = main._dispatch_due_deadlines(24)
+
+    assert count == 2
+    assert sent == ["111", "222"]
+    assert db.get_due_unnotified_deadlines(
+        (datetime.now(timezone.utc) + timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ) == []
+
+
+def test_concurrent_dispatch_does_not_duplicate_reminders(isolated_db, monkeypatch):
+    due = (datetime.now(timezone.utc) + timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    db.create_deadline("Concurrent test", due, user_id="111", created_by="-1001234567890")
+
+    sent = []
+    errors = []
+    first_read = True
+    read_event = threading.Event()
+    real_get_due = main.get_due_unnotified_deadlines
+
+    def fake_send(chat_id, text):
+        sent.append(str(chat_id))
+        return {"success": True}
+
+    def fake_get_due(horizon):
+        nonlocal first_read
+        if first_read:
+            first_read = False
+            read_event.set()
+            time.sleep(0.1)
+        else:
+            read_event.wait(1)
+        return real_get_due(horizon)
+
+    monkeypatch.setattr(main, "BOT_TOKEN", "test-token")
+    monkeypatch.setattr(main, "_send_message", fake_send)
+    monkeypatch.setattr(main, "get_due_unnotified_deadlines", fake_get_due)
+
+    def run():
+        try:
+            main._dispatch_due_deadlines(24)
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(3)
+
+    assert errors == []
+    assert sent == ["111"]
