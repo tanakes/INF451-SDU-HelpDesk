@@ -225,8 +225,10 @@ def _parse_due_date_utc(raw: str) -> str | None:
 def _format_time_until(due_date_utc: str, now_dt: datetime | None = None) -> str:
     now_dt = now_dt or datetime.now(timezone.utc)
     try:
-        due_dt = datetime.strptime(due_date_utc, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    except ValueError:
+        due_dt = datetime.fromisoformat(due_date_utc.strip().replace("Z", "+00:00"))
+        if due_dt.tzinfo is None:
+            due_dt = due_dt.replace(tzinfo=timezone.utc)
+    except (ValueError, AttributeError):
         return due_date_utc
     diff = due_dt - now_dt
     total_secs = int(diff.total_seconds())
@@ -332,8 +334,13 @@ async def test_send():
 @app.get("/static/{path:path}")
 async def static_file(path: str):
     """Serve static files (e.g. campus map) so Telegram can fetch them via URL."""
-    file_path = os.path.join(BASE_DIR, path)
-    if not os.path.exists(file_path) or not os.path.isfile(file_path):
+    base = os.path.realpath(BASE_DIR)
+    file_path = os.path.realpath(os.path.join(base, path))
+    try:
+        inside_base = os.path.commonpath([base, file_path]) == base
+    except ValueError:
+        inside_base = False
+    if not inside_base or not os.path.isfile(file_path):
         raise HTTPException(status_code=404, detail="File not found")
     return FileResponse(file_path)
 

@@ -77,6 +77,14 @@ def test_parse_due_date_utc():
     assert main._parse_due_date_utc("not-a-date") is None
 
 
+def test_format_time_until_accepts_offset_timestamps():
+    now = datetime(2026, 11, 29, 0, 0, tzinfo=timezone.utc)
+
+    assert main._format_time_until("2026-12-01T00:00:00+00:00", now) == "in 2d 0h"
+    assert main._format_time_until("2026-12-01T00:00:00Z", now) == "in 2d 0h"
+    assert main._format_time_until("2026-11-28T00:00:00+00:00", now) == "overdue"
+
+
 def test_webhook_deadlines_and_stats(isolated_db, monkeypatch):
     sent_messages = []
 
