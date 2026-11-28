@@ -73,9 +73,11 @@ Staff group only:
 
 - `/tickets`, `/resolve`, `/ratings`, `/stats`
 - `/kb_add`, `/kb_edit`, `/kb_list`, `/kb_read`, `/kb_remove`
-- `/deadline_add`, `/deadline_list`, `/deadline_remove`
+- `/deadline_add`, `/deadline_list`, `/deadline_remove`, `/set_timezone`
 
-`/deadline_add <title> | <YYYY-MM-DD [HH:MM]> | [description]` schedules a reminder. Times are UTC; a date-only value means `23:59 UTC`. Deadlines due within the next 24 hours are dispatched once to known student chats; the staff group is excluded. Students view them with `/my_deadlines`.
+`/deadline_add <title> | <YYYY-MM-DD [HH:MM]> | [description]` schedules a reminder. Times are entered in the configured timezone; a date-only value means `23:59` local. An explicit `YYYY-MM-DDTHH:MM:SSZ` value is always UTC. Deadlines are stored in UTC and displayed in the configured timezone in `/deadline_list`, `/my_deadlines`, and reminders. Deadlines due within the next 24 hours are dispatched once to known student chats; the staff group is excluded.
+
+The default timezone is `+05:00` (Kazakhstan). Staff can change it in the authorized group with `/set_timezone +05:00`, `/set_timezone UTC`, or an IANA name such as `/set_timezone Asia/Almaty`. `/set_timezone` with no argument shows the current setting.
 
 `/summary` is deprecated; use `/stats` for the full report.
 

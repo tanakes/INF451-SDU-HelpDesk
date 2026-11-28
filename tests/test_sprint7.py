@@ -22,6 +22,64 @@ def isolated_db(tmp_path, monkeypatch):
     return tmp_path
 
 
+def test_default_timezone_is_kazakhstan(isolated_db):
+    assert db.get_setting("timezone", "+05:00") == "+05:00"
+    assert main._parse_due_date_utc("2026-12-20 18:00") == "2026-12-20T13:00:00Z"
+    assert main._parse_due_date_utc("2026-12-20T13:00:00Z") == "2026-12-20T13:00:00Z"
+    assert main._format_local_time("2026-12-20T13:00:00Z") == "2026-12-20 18:00 (UTC+05:00)"
+
+
+def test_set_timezone_command_and_local_display(isolated_db, monkeypatch):
+    sent_messages = []
+
+    def fake_send(chat_id, text):
+        sent_messages.append((str(chat_id), text))
+        return {"success": True}
+
+    monkeypatch.setattr(main, "_send_message", fake_send)
+    monkeypatch.setattr(main, "WEBHOOK_SECRET", "")
+    monkeypatch.setattr(main, "STAFF_GROUP_CHAT_ID", "-1001234567890")
+
+    client = TestClient(main.app)
+    staff_chat = {"id": -1001234567890, "type": "supergroup", "title": "Staff"}
+    dm_chat = {"id": 99999, "type": "private", "first_name": "Student"}
+
+    def post(update_id, chat, text):
+        return client.post("/webhook", json={
+            "update_id": update_id,
+            "message": {"message_id": update_id, "chat": chat, "text": text},
+        })
+
+    r = post(2001, dm_chat, "/set_timezone +03:00")
+    assert r.status_code == 200
+    assert "Access Restricted" in sent_messages[-1][1]
+
+    r = post(2002, staff_chat, "/set_timezone nonsense")
+    assert r.status_code == 200
+    assert "Invalid timezone" in sent_messages[-1][1]
+    assert db.get_setting("timezone", "+05:00") == "+05:00"
+
+    r = post(2003, staff_chat, "/set_timezone +03:00")
+    assert r.status_code == 200
+    assert "Timezone set" in sent_messages[-1][1]
+    assert db.get_setting("timezone", "+05:00") == "+03:00"
+
+    r = post(2004, staff_chat, "/deadline_add Local test | 2026-12-20 18:00")
+    assert r.status_code == 200
+    assert "2026-12-20 18:00 (UTC+03:00)" in sent_messages[-1][1]
+    assert db.list_deadlines(user_id=None)[0]["due_date_utc"] == "2026-12-20T15:00:00Z"
+
+    r = post(2005, dm_chat, "/my_deadlines")
+    assert r.status_code == 200
+    assert "2026-12-20 18:00 (UTC+03:00)" in sent_messages[-1][1]
+
+    r = post(2006, staff_chat, "/deadline_list")
+    assert r.status_code == 200
+    assert "2026-12-20 18:00 (UTC+03:00)" in sent_messages[-1][1]
+
+    post(2007, staff_chat, "/set_timezone +05:00")
+
+
 def test_deadline_crud_and_due_filter(isolated_db):
     future_due = (datetime.now(timezone.utc) + timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
     far_due = (datetime.now(timezone.utc) + timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -89,11 +147,40 @@ def test_full_analytics(isolated_db):
     assert analytics["ratings"] == {"total": 2, "up": 1, "down": 1, "positive_rate": 50.0}
 
 
-def test_parse_due_date_utc():
-    assert main._parse_due_date_utc("2026-12-15") == "2026-12-15T23:59:00Z"
-    assert main._parse_due_date_utc("2026-12-15 18:30") == "2026-12-15T18:30:00Z"
+def test_parse_due_date_utc(isolated_db):
+    assert main._parse_due_date_utc("2026-12-15") == "2026-12-15T18:59:00Z"
+    assert main._parse_due_date_utc("2026-12-15 18:30") == "2026-12-15T13:30:00Z"
     assert main._parse_due_date_utc("2026-12-15T09:00:00Z") == "2026-12-15T09:00:00Z"
+    assert main._parse_due_date_utc("2026-13-45T99:99:99Z") is None
     assert main._parse_due_date_utc("not-a-date") is None
+
+
+def test_dst_gap_and_ambiguity_are_rejected(isolated_db, monkeypatch):
+    try:
+        from zoneinfo import ZoneInfo
+
+        new_york = ZoneInfo("America/New_York")
+    except Exception:
+        pytest.skip("IANA timezone data unavailable")
+    monkeypatch.setattr(main, "_get_timezone", lambda: (new_york, "America/New_York"))
+
+    assert main._parse_due_date_utc("2026-11-01 01:30") is None
+    assert main._parse_due_date_utc("2026-03-08 02:30") is None
+    assert main._parse_due_date_utc("2026-11-01T05:30:00Z") == "2026-11-01T05:30:00Z"
+
+
+def test_setting_mirrored_locally_for_db_mode(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "_use_db", True)
+    monkeypatch.setattr(db, "DATA_DIR", str(tmp_path))
+
+    def fake_exec(query, params=(), fetch=None):
+        if query.startswith("INSERT INTO bot_settings"):
+            return None
+        raise RuntimeError("db unavailable")
+
+    monkeypatch.setattr(db, "_db_exec", fake_exec)
+    db.set_setting("timezone", "+03:00")
+    assert db.get_setting("timezone", "+05:00") == "+03:00"
 
 
 def test_format_time_until_accepts_offset_timestamps():

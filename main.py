@@ -66,6 +66,8 @@ from db import (
     mark_deadline_notified,
     list_known_student_chat_ids,
     get_full_analytics,
+    get_setting,
+    set_setting,
 )
 
 app = FastAPI(title="SDU Help Desk Bot")
@@ -82,6 +84,9 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 TELEGRAM_API = "https://api.telegram.org/bot{token}/{method}"
 
+TIMEZONE_SETTING_KEY = "timezone"
+DEFAULT_TIMEZONE = "+05:00"  # Kazakhstan
+
 BOT_COMMANDS = [
     {"command": "start", "description": "Start the bot and show welcome menu"},
     {"command": "menu", "description": "Show topic menu"},
@@ -97,7 +102,8 @@ BOT_COMMANDS = [
     {"command": "kb_list", "description": "List KB documents (staff group only)"},
     {"command": "kb_read", "description": "Read a KB document (staff group only)"},
     {"command": "ratings", "description": "Show feedback ratings (staff group only)"},
-    {"command": "deadline_add", "description": "Add a UTC deadline reminder (staff group only)"},
+    {"command": "deadline_add", "description": "Add a deadline reminder in local time (staff group only)"},
+    {"command": "set_timezone", "description": "Set the bot timezone (staff group only)"},
     {"command": "deadline_list", "description": "List upcoming deadlines (staff group only)"},
     {"command": "deadline_remove", "description": "Remove a deadline (staff group only)"},
     {"command": "my_deadlines", "description": "View upcoming academic deadlines"},
@@ -205,13 +211,100 @@ async def _startup():
 # ---------------------------------------------------------------------------
 # US-13: Deadline helpers & scheduler
 # ---------------------------------------------------------------------------
+_OFFSET_RE = re.compile(r"^(?:UTC|GMT)?([+-])?(\d{1,2})(?::?(\d{2}))?$", re.IGNORECASE)
+
+
+def _offset_value(delta: timedelta) -> str:
+    total = int(delta.total_seconds())
+    sign = "-" if total < 0 else "+"
+    hours, minutes = divmod(abs(total) // 60, 60)
+    return f"{sign}{hours:02d}:{minutes:02d}"
+
+
+def _offset_label(dt: datetime) -> str:
+    return f"UTC{_offset_value(dt.utcoffset() or timedelta(0))}"
+
+
+def _resolve_timezone(value: str):
+    """Return (tzinfo, canonical setting) for an IANA name or UTC offset."""
+    value = (value or "").strip()
+    if not value:
+        raise ValueError("empty timezone")
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(value), value
+    except Exception:
+        pass
+    compact = value.replace(" ", "").upper()
+    if compact in {"UTC", "GMT", "Z"}:
+        return timezone.utc, "+00:00"
+    match = _OFFSET_RE.fullmatch(compact)
+    if not match:
+        raise ValueError("invalid timezone")
+    sign = -1 if match.group(1) == "-" else 1
+    hours = int(match.group(2))
+    minutes = int(match.group(3) or 0)
+    if hours > 14 or minutes > 59 or (hours == 14 and minutes):
+        raise ValueError("invalid timezone offset")
+    delta = timedelta(hours=hours, minutes=minutes) * sign
+    if delta == timedelta(0):
+        return timezone.utc, "+00:00"
+    return timezone(delta), _offset_value(delta)
+
+
+def _get_timezone():
+    raw = get_setting(TIMEZONE_SETTING_KEY, DEFAULT_TIMEZONE)
+    try:
+        return _resolve_timezone(raw)
+    except ValueError:
+        return _resolve_timezone(DEFAULT_TIMEZONE)
+
+
+def _format_local_time(due_date_utc: str) -> str:
+    try:
+        dt = datetime.fromisoformat(str(due_date_utc).strip().replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+    except (ValueError, AttributeError):
+        return str(due_date_utc)
+    tz, _ = _get_timezone()
+    local = dt.astimezone(tz)
+    return f"{local.strftime('%Y-%m-%d %H:%M')} ({_offset_label(local)})"
+
+
+def _local_to_utc(dt: datetime, tz) -> datetime | None:
+    """Convert naive local time to UTC, rejecting DST gaps and ambiguity."""
+    aware = dt.replace(tzinfo=tz)
+    try:
+        primary_utc = aware.astimezone(timezone.utc)
+        roundtrip = primary_utc.astimezone(tz).replace(tzinfo=None)
+    except Exception:
+        return None
+    if roundtrip != dt:
+        return None
+    try:
+        alternate_utc = dt.replace(tzinfo=tz, fold=1).astimezone(timezone.utc)
+    except Exception:
+        alternate_utc = primary_utc
+    if alternate_utc != primary_utc:
+        return None
+    return primary_utc
+
+
 def _parse_due_date_utc(raw: str) -> str | None:
-    """Parse YYYY-MM-DD, YYYY-MM-DD HH:MM, or ISO-8601 into YYYY-MM-DDTHH:MM:SSZ."""
+    """Parse local date/time into UTC storage; explicit ...Z values stay UTC."""
     s = (raw or "").strip()
     if not s:
         return None
+    if s.endswith("Z"):
+        try:
+            return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").strftime("%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            return None
+    tz, _ = _get_timezone()
     for fmt, default_end in (
-        ("%Y-%m-%dT%H:%M:%SZ", False),
+        ("%Y-%m-%dT%H:%M:%S", False),
+        ("%Y-%m-%dT%H:%M", False),
         ("%Y-%m-%d %H:%M:%S", False),
         ("%Y-%m-%d %H:%M", False),
         ("%Y-%m-%d", True),
@@ -220,9 +313,12 @@ def _parse_due_date_utc(raw: str) -> str | None:
             dt = datetime.strptime(s, fmt)
             if default_end:
                 dt = dt.replace(hour=23, minute=59, second=0)
-            return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         except ValueError:
             continue
+        utc_dt = _local_to_utc(dt, tz)
+        if utc_dt is None:
+            return None
+        return utc_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     return None
 
 
@@ -270,7 +366,7 @@ def _dispatch_due_deadlines_locked(window_hours: int) -> int:
         msg = (
             f"⏰ Academic Deadline Reminder\n\n"
             f"{dl['title']}\n"
-            f"Due: {dl['due_date_utc']} ({_format_time_until(dl['due_date_utc'], now_dt)})"
+            f"Due: {_format_local_time(dl['due_date_utc'])} ({_format_time_until(dl['due_date_utc'], now_dt)})"
             f"{desc_line}"
         )
         targets = (
@@ -479,6 +575,7 @@ HELP_MESSAGE = (
     "/resolve <ticket_id> <answer> - Resolve a ticket and notify the student (staff group only)\n"
     "/stats - Full help desk report (staff group only)\n"
     "/my_deadlines - View upcoming academic deadlines\n"
+    "/set_timezone <offset or IANA name> - Set bot timezone (staff group only)\n"
     "/help - Show this help\n\n"
     "Or just ask your question in Kazakh, Russian, or English."
 )
@@ -1299,18 +1396,57 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             _save_session_transcript(session_id, sender, "/ratings", reply)
             return Response(status_code=200)
 
+        if command == "/set_timezone":
+            if not _is_staff_chat(chat_id):
+                reply = "🔒 Access Restricted: Changing the timezone is only available inside the authorized staff group."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, text, reply)
+                return Response(status_code=200)
+            arg_str = text.split(None, 1)[1].strip() if len(text.split(None, 1)) > 1 else ""
+            if not arg_str:
+                tz, canonical = _get_timezone()
+                label = _offset_label(datetime.now(tz))
+                reply = (
+                    f"🕒 Current timezone: {canonical} ({label})\n\n"
+                    "Usage: /set_timezone <UTC offset or IANA name>\n"
+                    "Examples: /set_timezone +05:00 · /set_timezone UTC · /set_timezone Asia/Almaty"
+                )
+            else:
+                try:
+                    tz, canonical = _resolve_timezone(arg_str)
+                except ValueError:
+                    reply = (
+                        "❌ Invalid timezone. Use an offset such as +05:00 or an IANA name such as Asia/Almaty.\n"
+                        "Example: /set_timezone +05:00"
+                    )
+                else:
+                    set_setting(TIMEZONE_SETTING_KEY, canonical)
+                    label = _offset_label(datetime.now(tz))
+                    reply = (
+                        f"✅ Timezone set to {canonical} ({label}).\n"
+                        "Deadline times are now entered and displayed in this timezone."
+                    )
+            _send_message(chat_id, reply)
+            _save_session_transcript(session_id, sender, text, reply)
+            return Response(status_code=200)
+
         if command == "/deadline_add":
             if not _is_staff_chat(chat_id):
                 reply = "🔒 Access Restricted: Adding deadlines is only available inside the authorized staff group."
                 _send_message(chat_id, reply)
                 _save_session_transcript(session_id, sender, text, reply)
                 return Response(status_code=200)
+            tz, tz_name = _get_timezone()
+            tz_label = _offset_label(datetime.now(tz))
+            if "/" in tz_name:
+                tz_label = f"{tz_name} ({tz_label})"
             arg_str = text.split(None, 1)[1].strip() if len(text.split(None, 1)) > 1 else ""
             parts = [p.strip() for p in arg_str.split("|", 2)]
             if len(parts) < 2 or not parts[0] or not parts[1]:
                 reply = (
                     "Usage: /deadline_add <title> | <YYYY-MM-DD [HH:MM]> | [description]\n"
-                    "Times are UTC. Date only means 23:59 UTC.\n\n"
+                    f"Times are entered in {tz_label}. Date only means 23:59 local.\n"
+                    "Use /set_timezone to change it.\n\n"
                     "Example: /deadline_add Tuition Payment | 2026-12-15 18:00 | Fall semester final deadline"
                 )
                 _send_message(chat_id, reply)
@@ -1320,7 +1456,8 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             due_utc = _parse_due_date_utc(parts[1])
             if not due_utc:
                 reply = (
-                    "❌ Invalid date format. Use YYYY-MM-DD or YYYY-MM-DD HH:MM (UTC).\n\n"
+                    f"❌ Invalid date format. Use YYYY-MM-DD or YYYY-MM-DD HH:MM ({tz_label}).\n"
+                    "For DST-ambiguous or nonexistent local times, use explicit UTC: 2026-12-15T13:00:00Z.\n\n"
                     "Example: 2026-12-15 or 2026-12-15 18:00"
                 )
                 _send_message(chat_id, reply)
@@ -1331,7 +1468,7 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             reply = (
                 f"✅ Deadline #{rec['id']} scheduled\n\n"
                 f"Title: {rec['title']}\n"
-                f"Due: {rec['due_date_utc']} (UTC)\n"
+                f"Due: {_format_local_time(rec['due_date_utc'])}\n"
                 "Students can view it with /my_deadlines."
             )
             if desc:
@@ -1354,7 +1491,7 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                 for d in items:
                     status = "✅ notified" if d.get("notified") else "⏳ pending"
                     desc = f" — {d['description']}" if d.get("description") else ""
-                    lines.append(f"• #{d['id']} {d['title']} ({d['due_date_utc']}, {status}){desc}")
+                    lines.append(f"• #{d['id']} {d['title']} ({_format_local_time(d['due_date_utc'])}, {status}){desc}")
                 reply = "\n".join(lines)
             _send_message(chat_id, reply)
             _save_session_transcript(session_id, sender, text, reply)
@@ -1390,7 +1527,7 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                 for d in items:
                     rem = _format_time_until(d["due_date_utc"], now_dt)
                     desc = f"\n  {d['description']}" if d.get("description") else ""
-                    lines.append(f"• {d['title']}\n  Due: {d['due_date_utc']} ({rem}){desc}")
+                    lines.append(f"• {d['title']}\n  Due: {_format_local_time(d['due_date_utc'])} ({rem}){desc}")
                 reply = "\n\n".join(lines)
             _send_message(chat_id, reply)
             _save_session_transcript(session_id, sender, text, reply)

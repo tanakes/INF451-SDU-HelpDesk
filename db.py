@@ -51,6 +51,52 @@ def _save(name: str, rows: list) -> None:
         json.dump(rows, fh, indent=2, ensure_ascii=False)
 
 
+def _load_settings() -> dict:
+    p = _path("settings.json")
+    if not os.path.exists(p):
+        return {}
+    try:
+        with open(p, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_settings(data: dict) -> None:
+    p = _path("settings.json")
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2, ensure_ascii=False)
+
+
+def get_setting(key: str, default: str = "") -> str:
+    if _use_db:
+        try:
+            row = _db_exec("SELECT value FROM bot_settings WHERE key=%s", (key,), fetch="one")
+            if row and row[0]:
+                return str(row[0])
+        except Exception:
+            pass
+    return str(_load_settings().get(key, default))
+
+
+def set_setting(key: str, value: str) -> None:
+    if _use_db:
+        _db_exec(
+            "INSERT INTO bot_settings (key, value) VALUES (%s, %s) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            (str(key), str(value)),
+        )
+    # Mirror locally so a transient DB read failure cannot reset the setting.
+    data = _load_settings()
+    data[str(key)] = str(value)
+    try:
+        _save_settings(data)
+    except Exception:
+        pass
+
+
 @contextmanager
 def tx():
     yield None
@@ -204,6 +250,14 @@ def init_schema() -> None:
                 )
                 """
             )
+            _db_exec(
+                """
+                CREATE TABLE IF NOT EXISTS bot_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )
+                """
+            )
             return
         except Exception:
             pass
@@ -212,6 +266,8 @@ def init_schema() -> None:
     for name in ["query_log.json", "student_profiles.json", "tickets.json", "sessions.json", "user_state.json", "deadlines.json"]:
         if not os.path.exists(_path(name)):
             _save(name, [])
+    if not os.path.exists(_path("settings.json")):
+        _save_settings({})
 
 
 def log_query(timestamp_utc: str, category: str, language: str, outcome: str, summary: str):
