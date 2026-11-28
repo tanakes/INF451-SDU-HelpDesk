@@ -15,3 +15,16 @@ telegram_qr.png
 
 # Environment variables with API credentials
 .env
+
+# Local-only personal artifacts (kept outside this repo)
+.agents/
+.buda/
+.mcp.json
+.swarm/
+data/
+.pytest_cache/
+*.odt
+*.xlsx
+sprint*_stories.py
+telegram_auth_standalone.py
+telegram_mcp_server.py
