@@ -71,10 +71,12 @@ Public:
 
 Staff group only:
 
-- `/tickets`, `/resolve`, `/summary`, `/ratings`, `/stats`
+- `/tickets`, `/resolve`, `/ratings`, `/stats`
 - `/kb_add`, `/kb_edit`, `/kb_list`, `/kb_read`, `/kb_remove`
 - `/deadline_add`, `/deadline_list`, `/deadline_remove`
 
-`/deadline_add <title> | <YYYY-MM-DD [HH:MM]> | [description]` schedules a reminder. Deadlines due within 24 hours are dispatched once to known student chats; the staff group is excluded.
+`/deadline_add <title> | <YYYY-MM-DD [HH:MM]> | [description]` schedules a reminder. Times are UTC; a date-only value means `23:59 UTC`. Deadlines due within the next 24 hours are dispatched once to known student chats; the staff group is excluded. Students view them with `/my_deadlines`.
+
+`/summary` is deprecated; use `/stats` for the full report.
 
 Admin-only HTTP endpoints require header `x-admin-token`: `/debug`, `/test_send`, `/check_deadlines`. Without `ADMIN_TOKEN` or `WEBHOOK_SECRET` they return 503.

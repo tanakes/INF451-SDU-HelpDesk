@@ -55,7 +55,6 @@ from db import (
     clear_user_state,
     get_current_session_id,
     start_new_session,
-    get_query_log_summary,
     save_rating,
     get_ratings,
     get_rating_summary,
@@ -91,7 +90,6 @@ BOT_COMMANDS = [
     {"command": "advisor", "description": "Escalate to a human advisor"},
     {"command": "tickets", "description": "Show open tickets (staff group only)"},
     {"command": "resolve", "description": "Resolve/answer a ticket (staff group only)"},
-    {"command": "summary", "description": "Show query analytics (staff group only)"},
     {"command": "rate", "description": "Rate the last bot answer (up/down)"},
     {"command": "kb_edit", "description": "Edit a KB document (staff group only)"},
     {"command": "kb_add", "description": "Add a new KB document/fact (staff group only)"},
@@ -99,7 +97,7 @@ BOT_COMMANDS = [
     {"command": "kb_list", "description": "List KB documents (staff group only)"},
     {"command": "kb_read", "description": "Read a KB document (staff group only)"},
     {"command": "ratings", "description": "Show feedback ratings (staff group only)"},
-    {"command": "deadline_add", "description": "Add a deadline reminder (staff group only)"},
+    {"command": "deadline_add", "description": "Add a UTC deadline reminder (staff group only)"},
     {"command": "deadline_list", "description": "List upcoming deadlines (staff group only)"},
     {"command": "deadline_remove", "description": "Remove a deadline (staff group only)"},
     {"command": "my_deadlines", "description": "View upcoming academic deadlines"},
@@ -261,7 +259,7 @@ def _dispatch_due_deadlines_locked(window_hours: int) -> int:
     now_dt = datetime.now(timezone.utc)
     now_str = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     horizon_str = (now_dt + timedelta(hours=window_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    due = get_due_unnotified_deadlines(horizon_str)
+    due = get_due_unnotified_deadlines(horizon_str, now_str)
     if not due:
         return 0
 
@@ -280,11 +278,14 @@ def _dispatch_due_deadlines_locked(window_hours: int) -> int:
             if dl.get("user_id") == "all"
             else [dl["user_id"]]
         )
+        delivered = 0
         for target in targets:
             res = _send_message(target, msg)
             if res.get("success"):
                 sent_count += 1
-        mark_deadline_notified(int(dl["id"]), now_str)
+                delivered += 1
+        if delivered:
+            mark_deadline_notified(int(dl["id"]), now_str)
     return sent_count
 
 
@@ -476,8 +477,7 @@ HELP_MESSAGE = (
     "/advisor - Escalate to a human advisor\n"
     "/tickets - Show open tickets (staff group only)\n"
     "/resolve <ticket_id> <answer> - Resolve a ticket and notify the student (staff group only)\n"
-    "/summary - Show query analytics (staff group only)\n"
-    "/stats - Full help desk analytics & reports (staff group only)\n"
+    "/stats - Full help desk report (staff group only)\n"
     "/my_deadlines - View upcoming academic deadlines\n"
     "/help - Show this help\n\n"
     "Or just ask your question in Kazakh, Russian, or English."
@@ -895,52 +895,14 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             log_query(now, "Other / Not covered", "English", "answered", f"Staff resolved ticket {ticket_id}")
             return Response(status_code=200)
 
-        # /summary command (staff group only)
+        # /summary is deprecated: /stats is the single staff analytics report.
         if command == "/summary":
             if not _is_staff_chat(chat_id):
                 reply = "🔒 Access Restricted: This command is only available inside the authorized staff group."
-                _send_message(chat_id, reply)
-                _save_session_transcript(session_id, sender, "/summary", reply)
-                return Response(status_code=200)
-            stats = get_query_log_summary(limit_recent=5)
-            total = stats.get("total", 0)
-            by_outcome = stats.get("by_outcome", {})
-            by_category = stats.get("by_category", {})
-            by_language = stats.get("by_language", {})
-            unanswered = stats.get("unanswered", [])
-
-            def _fmt_map(d):
-                if not d:
-                    return "- None"
-                items = sorted(d.items(), key=lambda x: (-x[1], str(x[0])))
-                return "\n".join([f"- {k}: {v}" for k, v in items])
-
-            unanswered_lines = []
-            for r in unanswered:
-                question = " ".join(str(r.get("summary", "")).split()).strip()
-                if not question:
-                    question = "(no question text)"
-                unanswered_lines.append(f"- {question}")
-            if not unanswered_lines:
-                unanswered_lines.append("- None")
-
-            reply = (
-                "📊 Helpdesk Query Summary\n\n"
-                f"Total logged student questions: {total}\n\n"
-                "Answered vs not covered:\n"
-                f"{_fmt_map(by_outcome)}\n\n"
-                "By category:\n"
-                f"{_fmt_map(by_category)}\n\n"
-                "By language:\n"
-                f"{_fmt_map(by_language)}\n\n"
-                "Unanswered questions (latest, up to 5):\n"
-                + "\n".join(unanswered_lines)
-            ).rstrip()
-            result = _send_message(chat_id, reply)
-            if not result["success"]:
-                print(f"SEND_FAILED: {result['error']}")
+            else:
+                reply = "📈 Use /stats — the full help desk report replaced /summary."
+            _send_message(chat_id, reply)
             _save_session_transcript(session_id, sender, "/summary", reply)
-            log_query(now, "Campus Services", "English", "answered", "Staff requested executive summary")
             return Response(status_code=200)
 
         # US-11: /kb_edit <path> — advisor edits an existing KB document
@@ -1347,7 +1309,8 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             parts = [p.strip() for p in arg_str.split("|", 2)]
             if len(parts) < 2 or not parts[0] or not parts[1]:
                 reply = (
-                    "Usage: /deadline_add <title> | <YYYY-MM-DD [HH:MM]> | [description]\n\n"
+                    "Usage: /deadline_add <title> | <YYYY-MM-DD [HH:MM]> | [description]\n"
+                    "Times are UTC. Date only means 23:59 UTC.\n\n"
                     "Example: /deadline_add Tuition Payment | 2026-12-15 18:00 | Fall semester final deadline"
                 )
                 _send_message(chat_id, reply)
@@ -1368,7 +1331,8 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             reply = (
                 f"✅ Deadline #{rec['id']} scheduled\n\n"
                 f"Title: {rec['title']}\n"
-                f"Due: {rec['due_date_utc']}"
+                f"Due: {rec['due_date_utc']} (UTC)\n"
+                "Students can view it with /my_deadlines."
             )
             if desc:
                 reply += f"\nDetails: {desc}"

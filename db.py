@@ -834,12 +834,15 @@ def delete_deadline(deadline_id: int) -> bool:
     return True
 
 
-def get_due_unnotified_deadlines(horizon_utc: str) -> list[dict]:
-    """Return unnotified deadlines whose due_date_utc <= horizon_utc."""
+def get_due_unnotified_deadlines(horizon_utc: str, now_utc: str | None = None) -> list[dict]:
+    """Return unnotified deadlines due between now_utc and horizon_utc."""
     all_items = list_deadlines(user_id=None, include_past=True)
+    lower = (now_utc or "").strip()
     return [
         d for d in all_items
-        if int(d.get("notified", 0)) == 0 and (d.get("due_date_utc") or "") <= horizon_utc
+        if int(d.get("notified", 0)) == 0
+        and (not lower or (d.get("due_date_utc") or "") >= lower)
+        and (d.get("due_date_utc") or "") <= horizon_utc
     ]
 
 

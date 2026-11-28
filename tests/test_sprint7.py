@@ -53,6 +53,23 @@ def test_deadline_crud_and_due_filter(isolated_db):
     assert [x["id"] for x in db.list_deadlines(user_id=None)] == [2]
 
 
+def test_reminder_window_ignores_past_and_far_deadlines(isolated_db):
+    now = datetime.now(timezone.utc)
+    past = (now - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    soon = (now + timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    far = (now + timedelta(hours=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    db.create_deadline("Past", past, user_id="all", created_by="-1001234567890")
+    db.create_deadline("Soon", soon, user_id="all", created_by="-1001234567890")
+    db.create_deadline("Far", far, user_id="all", created_by="-1001234567890")
+
+    now_str = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    horizon = (now + timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    due = db.get_due_unnotified_deadlines(horizon, now_str)
+
+    assert [d["title"] for d in due] == ["Soon"]
+
+
 def test_full_analytics(isolated_db):
     db.log_query("2026-11-27T10:00:00Z", "Tuition", "English", "answered", "How much is tuition?")
     db.log_query("2026-11-27T10:05:00Z", "Tuition", "Russian", "answered", "Стоимость обучения?")
@@ -146,6 +163,14 @@ def test_webhook_deadlines_and_stats(isolated_db, monkeypatch):
     assert "SDU Help Desk Analytics & Report" in sent_messages[-1][1]
     assert "Scheduled Deadlines: 1 upcoming" in sent_messages[-1][1]
 
+    r = post(1010, staff_chat, "/deadline_add")
+    assert r.status_code == 200
+    assert "UTC" in sent_messages[-1][1]
+
+    r = post(1011, staff_chat, "/summary")
+    assert r.status_code == 200
+    assert "Use /stats" in sent_messages[-1][1]
+
     r = post(1009, staff_chat, "/deadline_remove 1")
     assert r.status_code == 200
     assert "Deadline #1 removed" in sent_messages[-1][1]
@@ -183,6 +208,59 @@ def test_due_deadline_dispatch_notifies_students_only_once(isolated_db, monkeypa
     ) == []
 
 
+def test_dispatch_skips_overdue_deadline(isolated_db, monkeypatch):
+    past = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    db.create_deadline("Old", past, user_id="all", created_by="-1001234567890")
+
+    sent = []
+
+    def fake_send(chat_id, text):
+        sent.append(str(chat_id))
+        return {"success": True}
+
+    monkeypatch.setattr(main, "BOT_TOKEN", "test-token")
+    monkeypatch.setattr(main, "_send_message", fake_send)
+    monkeypatch.setattr(main, "list_known_student_chat_ids", lambda exclude_ids=None: ["111"])
+
+    assert main._dispatch_due_deadlines(24) == 0
+    assert sent == []
+
+
+def test_reminder_targets_only_specific_student(isolated_db, monkeypatch):
+    due = (datetime.now(timezone.utc) + timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    db.create_deadline("Personal", due, user_id="111", created_by="-1001234567890")
+
+    sent = []
+
+    def fake_send(chat_id, text):
+        sent.append(str(chat_id))
+        return {"success": True}
+
+    monkeypatch.setattr(main, "BOT_TOKEN", "test-token")
+    monkeypatch.setattr(main, "_send_message", fake_send)
+    monkeypatch.setattr(main, "list_known_student_chat_ids", lambda exclude_ids=None: ["111", "222"])
+
+    count = main._dispatch_due_deadlines(24)
+
+    assert count == 1
+    assert sent == ["111"]
+
+
+def test_reminder_not_marked_when_no_recipients(isolated_db, monkeypatch):
+    due = (datetime.now(timezone.utc) + timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    db.create_deadline("No recipients", due, user_id="all", created_by="-1001234567890")
+
+    monkeypatch.setattr(main, "BOT_TOKEN", "test-token")
+    monkeypatch.setattr(main, "_send_message", lambda chat_id, text: {"success": True})
+    monkeypatch.setattr(main, "list_known_student_chat_ids", lambda exclude_ids=None: [])
+
+    count = main._dispatch_due_deadlines(24)
+    horizon = (datetime.now(timezone.utc) + timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    assert count == 0
+    assert [d["title"] for d in db.get_due_unnotified_deadlines(horizon)] == ["No recipients"]
+
+
 def test_concurrent_dispatch_does_not_duplicate_reminders(isolated_db, monkeypatch):
     due = (datetime.now(timezone.utc) + timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
     db.create_deadline("Concurrent test", due, user_id="111", created_by="-1001234567890")
@@ -197,7 +275,7 @@ def test_concurrent_dispatch_does_not_duplicate_reminders(isolated_db, monkeypat
         sent.append(str(chat_id))
         return {"success": True}
 
-    def fake_get_due(horizon):
+    def fake_get_due(horizon, now_utc=None):
         nonlocal first_read
         if first_read:
             first_read = False

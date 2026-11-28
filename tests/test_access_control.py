@@ -1,8 +1,8 @@
 """Regression tests for staff-only access control.
 
 Locks in the behavior verified in E2E testing:
-- /tickets and /summary are blocked in DM (non-staff chats)
-- /tickets and /summary work in the staff group chat
+- /tickets and /stats are blocked in DM (non-staff chats)
+- /tickets and /stats work in the staff group chat
 - /advisor is available to all users
 """
 
