@@ -120,160 +120,139 @@ def _db_exec(query: str, params: tuple = (), fetch: str | None = None):
 
 
 def init_schema() -> None:
-    if _use_db:
+    if _use_db and _psycopg is not None:
+        statements = (
+            """
+            CREATE TABLE IF NOT EXISTS query_log (
+                id BIGSERIAL PRIMARY KEY,
+                timestamp_utc TEXT,
+                category TEXT,
+                language TEXT,
+                outcome TEXT,
+                summary TEXT
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS student_profiles (
+                user_id TEXT PRIMARY KEY,
+                degree TEXT,
+                year INTEGER,
+                major TEXT,
+                raw_text TEXT,
+                updated_at_utc TEXT
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS tickets (
+                ticket_id TEXT PRIMARY KEY,
+                user_id TEXT,
+                sender TEXT,
+                context TEXT,
+                created_at TEXT,
+                session_id TEXT,
+                status TEXT,
+                resolution_message TEXT
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS sessions (
+                session_id TEXT PRIMARY KEY,
+                sender TEXT,
+                channel TEXT,
+                last_active_utc TEXT
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS session_transcripts (
+                id BIGSERIAL PRIMARY KEY,
+                session_id TEXT,
+                timestamp_utc TEXT,
+                user_msg TEXT,
+                bot_reply TEXT
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS user_state (
+                user_id TEXT PRIMARY KEY,
+                state_json TEXT
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS ratings (
+                id SERIAL PRIMARY KEY,
+                user_id TEXT,
+                question TEXT,
+                answer TEXT,
+                rating TEXT,
+                feedback TEXT,
+                timestamp_utc TEXT
+            )
+            """,
+            "ALTER TABLE ratings ADD COLUMN IF NOT EXISTS feedback TEXT",
+            "ALTER TABLE ratings DROP CONSTRAINT IF EXISTS ratings_pkey",
+            "ALTER TABLE ratings ADD COLUMN IF NOT EXISTS id SERIAL PRIMARY KEY",
+            """
+            CREATE TABLE IF NOT EXISTS kb_documents (
+                id BIGSERIAL PRIMARY KEY,
+                rel_path TEXT UNIQUE,
+                title TEXT,
+                category TEXT,
+                keywords TEXT,
+                menu_summary TEXT,
+                source_label TEXT,
+                body TEXT,
+                raw TEXT,
+                created_at TIMESTAMP DEFAULT NOW(),
+                updated_at TIMESTAMP DEFAULT NOW()
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS deadlines (
+                id SERIAL PRIMARY KEY,
+                title TEXT NOT NULL,
+                description TEXT,
+                due_date_utc TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                created_by TEXT NOT NULL,
+                notified INTEGER DEFAULT 0,
+                notified_at TEXT,
+                created_at TEXT
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS bot_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+            """,
+            "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS source TEXT DEFAULT 'advisor'",
+            "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS source_key TEXT",
+            "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS semester TEXT",
+            "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS start_date_utc TEXT",
+            "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS end_date_utc TEXT",
+            "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS reminder_kind TEXT DEFAULT 'single'",
+        )
+        conn = None
         try:
-            _db_exec(
-                """
-                CREATE TABLE IF NOT EXISTS query_log (
-                    id BIGSERIAL PRIMARY KEY,
-                    timestamp_utc TEXT,
-                    category TEXT,
-                    language TEXT,
-                    outcome TEXT,
-                    summary TEXT
-                )
-                """
-            )
-            _db_exec(
-                """
-                CREATE TABLE IF NOT EXISTS student_profiles (
-                    user_id TEXT PRIMARY KEY,
-                    degree TEXT,
-                    year INTEGER,
-                    major TEXT,
-                    raw_text TEXT,
-                    updated_at_utc TEXT
-                )
-                """
-            )
-            _db_exec(
-                """
-                CREATE TABLE IF NOT EXISTS tickets (
-                    ticket_id TEXT PRIMARY KEY,
-                    user_id TEXT,
-                    sender TEXT,
-                    context TEXT,
-                    created_at TEXT,
-                    session_id TEXT,
-                    status TEXT,
-                    resolution_message TEXT
-                )
-                """
-            )
-            _db_exec(
-                """
-                CREATE TABLE IF NOT EXISTS sessions (
-                    session_id TEXT PRIMARY KEY,
-                    sender TEXT,
-                    channel TEXT,
-                    last_active_utc TEXT
-                )
-                """
-            )
-            _db_exec(
-                """
-                CREATE TABLE IF NOT EXISTS session_transcripts (
-                    id BIGSERIAL PRIMARY KEY,
-                    session_id TEXT,
-                    timestamp_utc TEXT,
-                    user_msg TEXT,
-                    bot_reply TEXT
-                )
-                """
-            )
-            _db_exec(
-                """
-                CREATE TABLE IF NOT EXISTS user_state (
-                    user_id TEXT PRIMARY KEY,
-                    state_json TEXT
-                )
-                """
-            )
-            _db_exec(
-                """
-                CREATE TABLE IF NOT EXISTS ratings (
-                    id SERIAL PRIMARY KEY,
-                    user_id TEXT,
-                    question TEXT,
-                    answer TEXT,
-                    rating TEXT,
-                    feedback TEXT,
-                    timestamp_utc TEXT
-                )
-                """
-            )
-            # Add feedback column to existing ratings tables if missing
-            try:
-                _db_exec("ALTER TABLE ratings ADD COLUMN IF NOT EXISTS feedback TEXT")
-            except Exception:
-                pass
-            # If old table had PRIMARY KEY (user_id, question), drop it to allow multiple ratings
-            try:
-                _db_exec("ALTER TABLE ratings DROP CONSTRAINT IF EXISTS ratings_pkey")
-            except Exception:
-                pass
-            try:
-                _db_exec("ALTER TABLE ratings ADD COLUMN IF NOT EXISTS id SERIAL PRIMARY KEY")
-            except Exception:
-                pass
-            # KB documents table for persistent storage of advisor-defined docs
-            _db_exec(
-                """
-                CREATE TABLE IF NOT EXISTS kb_documents (
-                    id BIGSERIAL PRIMARY KEY,
-                    rel_path TEXT UNIQUE,
-                    title TEXT,
-                    category TEXT,
-                    keywords TEXT,
-                    menu_summary TEXT,
-                    source_label TEXT,
-                    body TEXT,
-                    raw TEXT,
-                    created_at TIMESTAMP DEFAULT NOW(),
-                    updated_at TIMESTAMP DEFAULT NOW()
-                )
-                """
-            )
-            # Deadlines table for US-13
-            _db_exec(
-                """
-                CREATE TABLE IF NOT EXISTS deadlines (
-                    id SERIAL PRIMARY KEY,
-                    title TEXT NOT NULL,
-                    description TEXT,
-                    due_date_utc TEXT NOT NULL,
-                    user_id TEXT NOT NULL,
-                    created_by TEXT NOT NULL,
-                    notified INTEGER DEFAULT 0,
-                    notified_at TEXT,
-                    created_at TEXT
-                )
-                """
-            )
-            _db_exec(
-                """
-                CREATE TABLE IF NOT EXISTS bot_settings (
-                    key TEXT PRIMARY KEY,
-                    value TEXT NOT NULL
-                )
-                """
-            )
-            # Deadline provenance and interval reminder metadata.
-            for statement in (
-                "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS source TEXT DEFAULT 'advisor'",
-                "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS source_key TEXT",
-                "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS semester TEXT",
-                "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS start_date_utc TEXT",
-                "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS end_date_utc TEXT",
-                "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS reminder_kind TEXT DEFAULT 'single'",
-            ):
-                try:
-                    _db_exec(statement)
-                except Exception:
-                    pass
-            return
+            # One connection with autocommit keeps statement failures isolated
+            # without paying a new connection round trip for every DDL call.
+            conn = _psycopg.connect(DATABASE_URL)
+            conn.autocommit = True
+            with conn.cursor() as cur:
+                for statement in statements:
+                    try:
+                        cur.execute(statement)
+                    except Exception:
+                        pass
         except Exception:
             pass
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        return
 
     os.makedirs(DATA_DIR, exist_ok=True)
     for name in ["query_log.json", "student_profiles.json", "tickets.json", "sessions.json", "user_state.json", "deadlines.json"]:
