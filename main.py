@@ -14,17 +14,19 @@ Env vars:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
 from collections import OrderedDict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from threading import Lock
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 import httpx
 
+import academic_calendar
 from llm import answer
 from knowledge_base import (
     find_relevant_docs,
@@ -62,6 +64,8 @@ from db import (
     create_deadline,
     list_deadlines,
     delete_deadline,
+    delete_deadlines_by_source,
+    delete_all_deadlines,
     get_due_unnotified_deadlines,
     mark_deadline_notified,
     list_known_student_chat_ids,
@@ -87,6 +91,11 @@ TELEGRAM_API = "https://api.telegram.org/bot{token}/{method}"
 TIMEZONE_SETTING_KEY = "timezone"
 DEFAULT_TIMEZONE = "+05:00"  # Kazakhstan
 
+CALENDAR_SOURCE = "academic_calendar"
+CALENDAR_FINGERPRINT_KEY = "calendar_fingerprint"
+CALENDAR_SEMESTER_KEY = "calendar_semester"
+CALENDAR_FEED_KEY = "calendar_feed"
+
 BOT_COMMANDS = [
     {"command": "start", "description": "Start the bot and show welcome menu"},
     {"command": "menu", "description": "Show topic menu"},
@@ -106,6 +115,7 @@ BOT_COMMANDS = [
     {"command": "set_timezone", "description": "Set the bot timezone (staff group only)"},
     {"command": "deadline_list", "description": "List upcoming deadlines (staff group only)"},
     {"command": "deadline_remove", "description": "Remove a deadline (staff group only)"},
+    {"command": "reset_deadlines", "description": "Restore calendar default deadlines (staff group only)"},
     {"command": "my_deadlines", "description": "View upcoming academic deadlines"},
     {"command": "stats", "description": "Help desk analytics & reports (staff group only)"},
     {"command": "help", "description": "Show help information"},
@@ -164,6 +174,11 @@ def get_dispatch_resource(resource_id: str) -> dict | None:
 @app.on_event("startup")
 async def _startup():
     init_schema()
+    try:
+        result = await asyncio.to_thread(ensure_calendar_defaults)
+        print(f"STARTUP: calendar defaults {result}")
+    except Exception as exc:
+        print(f"STARTUP WARNING: calendar defaults failed: {exc}")
     missing = []
     if not BOT_TOKEN:
         missing.append("BOT_TOKEN")
@@ -320,6 +335,63 @@ def _parse_due_date_utc(raw: str) -> str | None:
             return None
         return utc_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     return None
+
+
+def ensure_calendar_defaults(defaults: dict | None = None, force: bool = False) -> dict:
+    """Seed/refresh deadline reminders from the SDU academic calendar.
+
+    Calendar rows are replaced as a unit; advisor-created deadlines are never
+    touched. The fingerprint makes routine restarts a no-op.
+    """
+    feed = defaults if defaults is not None else academic_calendar.load_defaults()
+    events = list(feed.get("events") or [])
+    if not events:
+        return {"status": "unavailable", "imported": 0}
+
+    semester = academic_calendar.current_semester(events)
+    fingerprint = hashlib.sha1(
+        "|".join(sorted(str(e.get("source_key", "")) for e in events)).encode("utf-8")
+    ).hexdigest()[:16]
+    if not force and get_setting(CALENDAR_FINGERPRINT_KEY, "") == fingerprint:
+        return {"status": "unchanged", "imported": 0, "semester": semester}
+
+    tz, _ = _get_timezone()
+    today_local = datetime.now(tz).date()
+    delete_deadlines_by_source(CALENDAR_SOURCE)
+
+    imported = 0
+    for event in events:
+        try:
+            due = date.fromisoformat(str(event.get("due_date", "")))
+        except ValueError:
+            continue
+        if due < today_local:
+            continue
+        due_utc = _parse_due_date_utc(event["due_date"])
+        if not due_utc:
+            continue
+        description = f"{event.get('semester', '')} · {event.get('date_text', '')} · SDU Academic Calendar"
+        create_deadline(
+            title=str(event.get("title", ""))[:180],
+            due_date_utc=due_utc,
+            user_id="all",
+            created_by=CALENDAR_SOURCE,
+            description=description[:400],
+            source=CALENDAR_SOURCE,
+            source_key=str(event.get("source_key", "")),
+            semester=str(event.get("semester", "")),
+        )
+        imported += 1
+
+    set_setting(CALENDAR_FINGERPRINT_KEY, fingerprint)
+    set_setting(CALENDAR_SEMESTER_KEY, semester)
+    set_setting(CALENDAR_FEED_KEY, str(feed.get("source", "snapshot")))
+    return {
+        "status": "updated",
+        "imported": imported,
+        "semester": semester,
+        "source": str(feed.get("source", "snapshot")),
+    }
 
 
 def _format_time_until(due_date_utc: str, now_dt: datetime | None = None) -> str:
@@ -576,6 +648,7 @@ HELP_MESSAGE = (
     "/stats - Full help desk report (staff group only)\n"
     "/my_deadlines - View upcoming academic deadlines\n"
     "/set_timezone <offset or IANA name> - Set bot timezone (staff group only)\n"
+    "/reset_deadlines confirm - Restore SDU calendar defaults (staff group only)\n"
     "/help - Show this help\n\n"
     "Or just ask your question in Kazakh, Russian, or English."
 )
@@ -790,6 +863,7 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
         if corrected in {
             "/kb_edit", "/kb_add", "/kb_remove", "/kb_list", "/kb_read",
             "/deadline_add", "/deadline_list", "/deadline_remove", "/my_deadlines",
+            "/reset_deadlines", "/set_timezone",
         }:
             _send_message(chat_id, f"Use {corrected} — command names use underscores, not hyphens.")
             return Response(status_code=200)
@@ -1487,11 +1561,17 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             if not items:
                 reply = "📅 No upcoming deadlines scheduled."
             else:
+                advisor_items = [d for d in items if d.get("source") != CALENDAR_SOURCE]
+                calendar_items = [d for d in items if d.get("source") == CALENDAR_SOURCE]
+                shown = (advisor_items + calendar_items)[:20]
                 lines = ["📅 Upcoming Scheduled Deadlines\n"]
-                for d in items:
+                for d in shown:
                     status = "✅ notified" if d.get("notified") else "⏳ pending"
+                    origin = " 📚 calendar" if d.get("source") == CALENDAR_SOURCE else ""
                     desc = f" — {d['description']}" if d.get("description") else ""
-                    lines.append(f"• #{d['id']} {d['title']} ({_format_local_time(d['due_date_utc'])}, {status}){desc}")
+                    lines.append(f"• #{d['id']} {d['title']} ({_format_local_time(d['due_date_utc'])}, {status}){origin}{desc}")
+                if len(items) > len(shown):
+                    lines.append(f"\nShowing {len(shown)} of {len(items)} deadlines.")
                 reply = "\n".join(lines)
             _send_message(chat_id, reply)
             _save_session_transcript(session_id, sender, text, reply)
@@ -1516,6 +1596,39 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             _save_session_transcript(session_id, sender, text, reply)
             return Response(status_code=200)
 
+        if command == "/reset_deadlines":
+            if not _is_staff_chat(chat_id):
+                reply = "🔒 Access Restricted: Resetting deadlines is only available inside the authorized staff group."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, text, reply)
+                return Response(status_code=200)
+            parts = text.split(None, 1)
+            arg_str = parts[1].strip().lower() if len(parts) > 1 else ""
+            if arg_str != "confirm":
+                reply = (
+                    "⚠️ Reset all deadlines to the SDU academic calendar defaults?\n"
+                    "This also removes advisor-added deadlines.\n"
+                    "Send /reset_deadlines confirm to proceed."
+                )
+            else:
+                defaults = academic_calendar.load_defaults()
+                if not defaults.get("events"):
+                    reply = "❌ Could not load calendar defaults (site and fallback unavailable). Nothing was reset."
+                else:
+                    removed = delete_all_deadlines()
+                    result = ensure_calendar_defaults(defaults=defaults, force=True)
+                    reply = (
+                        "✅ Deadlines reset to SDU calendar defaults.\n"
+                        f"Removed previous: {removed}\n"
+                        f"Loaded: {result['imported']}\n"
+                        f"Semester: {result['semester'] or 'unknown'}\n"
+                        f"Source: {result['source']}\n\n"
+                        "Advisors can still use /deadline_add and /deadline_remove."
+                    )
+            _send_message(chat_id, reply)
+            _save_session_transcript(session_id, sender, text, reply)
+            return Response(status_code=200)
+
         # US-13: /my_deadlines (all users)
         if command == "/my_deadlines":
             items = list_deadlines(user_id=chat_id, include_past=False)
@@ -1523,11 +1636,16 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                 reply = "📅 No upcoming academic deadlines right now."
             else:
                 now_dt = datetime.now(timezone.utc)
+                advisor_items = [d for d in items if d.get("source") != CALENDAR_SOURCE]
+                calendar_items = [d for d in items if d.get("source") == CALENDAR_SOURCE]
+                shown = (advisor_items + calendar_items)[:15]
                 lines = ["📅 Upcoming Academic Deadlines\n"]
-                for d in items:
+                for d in shown:
                     rem = _format_time_until(d["due_date_utc"], now_dt)
                     desc = f"\n  {d['description']}" if d.get("description") else ""
                     lines.append(f"• {d['title']}\n  Due: {_format_local_time(d['due_date_utc'])} ({rem}){desc}")
+                if len(items) > len(shown):
+                    lines.append(f"\nShowing {len(shown)} of {len(items)} deadlines.")
                 reply = "\n\n".join(lines)
             _send_message(chat_id, reply)
             _save_session_transcript(session_id, sender, text, reply)

@@ -258,6 +258,16 @@ def init_schema() -> None:
                 )
                 """
             )
+            # Deadline provenance: calendar defaults vs advisor-created rows.
+            for statement in (
+                "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS source TEXT DEFAULT 'advisor'",
+                "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS source_key TEXT",
+                "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS semester TEXT",
+            ):
+                try:
+                    _db_exec(statement)
+                except Exception:
+                    pass
             return
         except Exception:
             pass
@@ -781,6 +791,9 @@ def create_deadline(
     user_id: str = "all",
     created_by: str = "system",
     description: str = "",
+    source: str = "advisor",
+    source_key: str = "",
+    semester: str = "",
 ) -> dict:
     """Create a deadline reminder and return the saved record."""
     now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -788,11 +801,13 @@ def create_deadline(
         try:
             row = _db_exec(
                 """
-                INSERT INTO deadlines (title, description, due_date_utc, user_id, created_by, notified, created_at)
-                VALUES (%s, %s, %s, %s, %s, 0, %s)
+                INSERT INTO deadlines (title, description, due_date_utc, user_id, created_by, notified, created_at,
+                                       source, source_key, semester)
+                VALUES (%s, %s, %s, %s, %s, 0, %s, %s, %s, %s)
                 RETURNING id
                 """,
-                (title, description, due_date_utc, str(user_id), str(created_by), now_utc),
+                (title, description, due_date_utc, str(user_id), str(created_by), now_utc,
+                 source, source_key, semester),
                 fetch="one",
             )
             dl_id = row[0] if row else None
@@ -806,6 +821,9 @@ def create_deadline(
                 "notified": 0,
                 "notified_at": None,
                 "created_at": now_utc,
+                "source": source,
+                "source_key": source_key,
+                "semester": semester,
             }
         except Exception:
             pass
@@ -821,6 +839,9 @@ def create_deadline(
         "notified": 0,
         "notified_at": None,
         "created_at": now_utc,
+        "source": source,
+        "source_key": source_key,
+        "semester": semester,
     }
     rows.append(record)
     _save("deadlines.json", rows)
@@ -839,7 +860,8 @@ def list_deadlines(user_id: str | None = None, include_past: bool = False) -> li
         try:
             raw = _db_exec(
                 """
-                SELECT id, title, description, due_date_utc, user_id, created_by, notified, notified_at, created_at
+                SELECT id, title, description, due_date_utc, user_id, created_by, notified, notified_at, created_at,
+                       source, source_key, semester
                 FROM deadlines
                 ORDER BY due_date_utc ASC, id ASC
                 """,
@@ -856,6 +878,9 @@ def list_deadlines(user_id: str | None = None, include_past: bool = False) -> li
                     "notified": int(r[6] or 0),
                     "notified_at": r[7],
                     "created_at": r[8],
+                    "source": r[9] or "advisor",
+                    "source_key": r[10] or "",
+                    "semester": r[11] or "",
                 }
                 for r in raw
             ]
@@ -870,6 +895,9 @@ def list_deadlines(user_id: str | None = None, include_past: bool = False) -> li
             continue
         if not include_past and (r.get("due_date_utc") or "") < now_utc:
             continue
+        r.setdefault("source", "advisor")
+        r.setdefault("source_key", "")
+        r.setdefault("semester", "")
         result.append(r)
     return result
 
@@ -888,6 +916,38 @@ def delete_deadline(deadline_id: int) -> bool:
         return False
     _save("deadlines.json", new_rows)
     return True
+
+
+def delete_deadlines_by_source(source: str) -> int:
+    """Delete all deadlines from one source. Returns the number removed."""
+    if _use_db:
+        try:
+            rows = _db_exec(
+                "DELETE FROM deadlines WHERE source=%s RETURNING id", (str(source),), fetch="all"
+            ) or []
+            return len(rows)
+        except Exception:
+            return 0
+    rows = _load("deadlines.json")
+    kept = [r for r in rows if str(r.get("source") or "advisor") != str(source)]
+    removed = len(rows) - len(kept)
+    if removed:
+        _save("deadlines.json", kept)
+    return removed
+
+
+def delete_all_deadlines() -> int:
+    """Delete every deadline. Returns the number removed."""
+    if _use_db:
+        try:
+            rows = _db_exec("DELETE FROM deadlines RETURNING id", fetch="all") or []
+            return len(rows)
+        except Exception:
+            return 0
+    rows = _load("deadlines.json")
+    if rows:
+        _save("deadlines.json", [])
+    return len(rows)
 
 
 def get_due_unnotified_deadlines(horizon_utc: str, now_utc: str | None = None) -> list[dict]:

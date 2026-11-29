@@ -73,9 +73,11 @@ Staff group only:
 
 - `/tickets`, `/resolve`, `/ratings`, `/stats`
 - `/kb_add`, `/kb_edit`, `/kb_list`, `/kb_read`, `/kb_remove`
-- `/deadline_add`, `/deadline_list`, `/deadline_remove`, `/set_timezone`
+- `/deadline_add`, `/deadline_list`, `/deadline_remove`, `/set_timezone`, `/reset_deadlines`
 
 `/deadline_add <title> | <YYYY-MM-DD [HH:MM]> | [description]` schedules a reminder. Times are entered in the configured timezone; a date-only value means `23:59` local. An explicit `YYYY-MM-DDTHH:MM:SSZ` value is always UTC. Deadlines are stored in UTC and displayed in the configured timezone in `/deadline_list`, `/my_deadlines`, and reminders. Deadlines due within the next 24 hours are dispatched once to known student chats; the staff group is excluded.
+
+Default reminders are seeded from the student timetable on https://sdu.edu.kz/en/academic-calendar/ at startup and refreshed when the published calendar changes. Only future events are imported; staff-only calendar tables are skipped. `academic_calendar_defaults.json` is a bundled fallback for outages. Calendar rows are marked `academic_calendar` so refreshes never overwrite advisor-added deadlines. `/reset_deadlines` asks for confirmation, then removes **all** deadlines and reloads the calendar defaults; send `/reset_deadlines confirm` to proceed. `/deadline_list` and `/my_deadlines` cap long lists and show advisor deadlines first.
 
 The default timezone is `+05:00` (Kazakhstan). Staff can change it in the authorized group with `/set_timezone +05:00`, `/set_timezone UTC`, or an IANA name such as `/set_timezone Asia/Almaty`. `/set_timezone` with no argument shows the current setting.
 

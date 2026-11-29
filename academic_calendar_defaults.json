@@ -1,0 +1,429 @@
+{
+  "url": "https://sdu.edu.kz/en/academic-calendar/",
+  "semesters": [
+    "Fall semester 2026",
+    "Spring semester 2027"
+  ],
+  "events": [
+    {
+      "title": "Orientation week (for the 1st year students)",
+      "date_text": "26.08.2026 – 28.08.2026",
+      "due_date": "2026-08-28",
+      "semester": "Fall semester 2026",
+      "source_key": "53a70ba237a8"
+    },
+    {
+      "title": "Course registration for 1st-year Bachelor’s, Master’s, and PhD students on my.sdu.edu.kz",
+      "date_text": "26.08.2026 – 01.09.2026",
+      "due_date": "2026-09-01",
+      "semester": "Fall semester 2026",
+      "source_key": "e55aff4ff266"
+    },
+    {
+      "title": "Day of Knowledge",
+      "date_text": "01.09.2026",
+      "due_date": "2026-09-01",
+      "semester": "Fall semester 2026",
+      "source_key": "401b8ceb4fff"
+    },
+    {
+      "title": "Classes start",
+      "date_text": "01.09.2026",
+      "due_date": "2026-09-01",
+      "semester": "Fall semester 2026",
+      "source_key": "b6ba4c84618b"
+    },
+    {
+      "title": "Survey for first-year students (Freshman Survey) (QAD)",
+      "date_text": "21.09.2026 – 09.10.2026",
+      "due_date": "2026-10-09",
+      "semester": "Fall semester 2026",
+      "source_key": "8f32efb8e09b"
+    },
+    {
+      "title": "Additional course openings for Bachelor’s, Master’s, and PhD students on the portal pms.sdu.edu.kz (extra request/meet)",
+      "date_text": "02.09.2026 – 07.09.2026",
+      "due_date": "2026-09-07",
+      "semester": "Fall semester 2026",
+      "source_key": "0f11f3f7572b"
+    },
+    {
+      "title": "Additional course registration on the portal pms.sdu.edu.kz for transferred/newly admitted Bachelor’s, Master’s, and PhD students (add/drop)",
+      "date_text": "07.09.2026 – 12.09.2026",
+      "due_date": "2026-09-12",
+      "semester": "Fall semester 2026",
+      "source_key": "ed37f392de01"
+    },
+    {
+      "title": "Registration period on my.sdu.edu.kz for fall semester courses of the 2026–2027 academic year for Bachelor’s, Master’s, and PhD students on a fee basis (add only) (late course registration)",
+      "date_text": "14.09.2026 – 18.09.2026",
+      "due_date": "2026-09-18",
+      "semester": "Fall semester 2026",
+      "source_key": "f8fcffd2465c"
+    },
+    {
+      "title": "Phase 1 of course withdrawal (early withdraw)",
+      "date_text": "21.09.2026 – 16.10.2026",
+      "due_date": "2026-10-16",
+      "semester": "Fall semester 2026",
+      "source_key": "7ea174a83034"
+    },
+    {
+      "title": "Phase 2 of course withdrawal (late withdraw)",
+      "date_text": "19.10.2026 – 11.12.2026",
+      "due_date": "2026-12-11",
+      "semester": "Fall semester 2026",
+      "source_key": "6f1454fc049f"
+    },
+    {
+      "title": "The Republic Day",
+      "date_text": "25.10.2026 (26.10.26 — holiday)",
+      "due_date": "2026-10-25",
+      "semester": "Fall semester 2026",
+      "source_key": "d7f6ab1bbc0e"
+    },
+    {
+      "title": "Course and teaching evaluation survey (QAD) (weeks 11-13)",
+      "date_text": "02.11.2026 – 20.11.2026",
+      "due_date": "2026-11-20",
+      "semester": "Fall semester 2026",
+      "source_key": "7ac43c682349"
+    },
+    {
+      "title": "The Independence Day",
+      "date_text": "16.12.2026",
+      "due_date": "2026-12-16",
+      "semester": "Fall semester 2026",
+      "source_key": "4df21146dba7"
+    },
+    {
+      "title": "Classes End",
+      "date_text": "12.12.2026",
+      "due_date": "2026-12-12",
+      "semester": "Fall semester 2026",
+      "source_key": "db8db58a2743"
+    },
+    {
+      "title": "Winter Final Examinations",
+      "date_text": "14.12.2026 – 26.12.2026",
+      "due_date": "2026-12-26",
+      "semester": "Fall semester 2026",
+      "source_key": "ac632b8a2ab1"
+    },
+    {
+      "title": "Winter holidays",
+      "date_text": "27.12.2026 – 17.01.2027",
+      "due_date": "2027-01-17",
+      "semester": "Fall semester 2026",
+      "source_key": "a0042469bdde"
+    },
+    {
+      "title": "New Year",
+      "date_text": "01.01.2027 – 02.01.2027",
+      "due_date": "2027-01-02",
+      "semester": "Fall semester 2026",
+      "source_key": "efe8fc92e2cf"
+    },
+    {
+      "title": "Christmas",
+      "date_text": "07.01.2027",
+      "due_date": "2027-01-07",
+      "semester": "Fall semester 2026",
+      "source_key": "0dfbc490c844"
+    },
+    {
+      "title": "Working days of the Appeal Committee for issues related to the winter examination session",
+      "date_text": "Appeals can be submitted between: 14.12.2026 – 05.01.2027",
+      "due_date": "2027-01-05",
+      "semester": "Fall semester 2026",
+      "source_key": "38d70af00e60"
+    },
+    {
+      "title": "Application via my.sdu.edu.kz (Grade List) to retake the exam (FX) (payment must be made in advance) add/drop",
+      "date_text": "28.12.2026 – 05.01.2027",
+      "due_date": "2027-01-05",
+      "semester": "Fall semester 2026",
+      "source_key": "836a45d153b2"
+    },
+    {
+      "title": "Retake examination period (FX)",
+      "date_text": "11.01.2027 – 13.01.2027",
+      "due_date": "2027-01-13",
+      "semester": "Fall semester 2026",
+      "source_key": "301b6e995bd7"
+    },
+    {
+      "title": "Period for submitting grades of retake exams (FX)",
+      "date_text": "11.01.2027 – 13.01.2027",
+      "due_date": "2027-01-13",
+      "semester": "Fall semester 2026",
+      "source_key": "29cf6eb7f1a4"
+    },
+    {
+      "title": "Working days of the Appeal Committee for retake examinations (FX)",
+      "date_text": "14.01.2027 – 15.01.2027",
+      "due_date": "2027-01-15",
+      "semester": "Fall semester 2026",
+      "source_key": "8618d061bba9"
+    },
+    {
+      "title": "Period for submitting appeal grades for FX retake exams via pms.sdu.edu.kz",
+      "date_text": "14.01.2027 – 15.01.2027",
+      "due_date": "2027-01-15",
+      "semester": "Fall semester 2026",
+      "source_key": "4f05b2150026"
+    },
+    {
+      "title": "The final day to accept tuition fee payment requests from 2nd–4th-year Bachelor’s students, 2nd-year Master’s students, and 2nd–3rd-year PhD students for the semester",
+      "date_text": "03.08.2026",
+      "due_date": "2026-08-03",
+      "semester": "Fall semester 2026",
+      "source_key": "3de59fed4519"
+    },
+    {
+      "title": "The registration period in my.sdu.edu.kz for the 2026–2027 academic year for 2nd–4th-year Bachelor’s students, 2nd-year Master’s students, and 2nd–3rd-year PhD students (course registration) August 10–21, 2026 – Course registration for students who have earned more than 170 ECTS, master’s students with more than 60 ECTS, and PhD students with more than 120 ECTS. August 13–21, 2026 – Course registration for students with more than 110 ECTS and PhD students with more than 60 ECTS.August 18–21, 2026 – Course registration for students with more than 50 ECTS. Registration opens at 00:00 and closes at 23:59 on the final day.",
+      "date_text": "10.08.2026 – 21.08.2026",
+      "due_date": "2026-08-21",
+      "semester": "Fall semester 2026",
+      "source_key": "574690c35234"
+    },
+    {
+      "title": "Acceptance of applications from students to pay for a semester",
+      "date_text": "01.12.2026 – 10.01.2027",
+      "due_date": "2027-01-10",
+      "semester": "Spring semester 2027",
+      "source_key": "edf27b229139"
+    },
+    {
+      "title": "Registration period in my.sdu.edu.kz for the 2026-2027 academic year for Bachelor’s, Master’s, and PhD students (course registration)",
+      "date_text": "08.01.2027 – 16.01.2027",
+      "due_date": "2027-01-16",
+      "semester": "Spring semester 2027",
+      "source_key": "4465e9fe6ae2"
+    },
+    {
+      "title": "Classes start",
+      "date_text": "18.01.2027",
+      "due_date": "2027-01-18",
+      "semester": "Spring semester 2027",
+      "source_key": "07690cfb6636"
+    },
+    {
+      "title": "Period for the opening of additional courses on the portal for Bachelor’s, Master’s, and PhD students (extra request/meet)",
+      "date_text": "18.01.2027 – 22.01.2027",
+      "due_date": "2027-01-22",
+      "semester": "Spring semester 2027",
+      "source_key": "93f95841d1ae"
+    },
+    {
+      "title": "Additional registration of Bachelor’s students, Master’s students (including those enrolled in the winter), PhD students (including those enrolled in the winter), and transferred/re-enrolled students via my.sdu.edu.kz (add/drop)",
+      "date_text": "25.01.2027 – 29.01.2027",
+      "due_date": "2027-01-29",
+      "semester": "Spring semester 2027",
+      "source_key": "362863c9f366"
+    },
+    {
+      "title": "Proposals from faculties/schools for the approval of supervisors of dissertations for 1st-year Master’s and PhD students admitted in the winter intake (to be approved at the Scientific Council in February)",
+      "date_text": "01.02.2027 – 05.02.2027",
+      "due_date": "2027-02-05",
+      "semester": "Spring semester 2027",
+      "source_key": "2fcdaf541221"
+    },
+    {
+      "title": "Phase 1 of course withdrawal (early withdrawal)",
+      "date_text": "08.02.2027 – 05.03.2027",
+      "due_date": "2027-03-05",
+      "semester": "Spring semester 2027",
+      "source_key": "ec8fff391a89"
+    },
+    {
+      "title": "Phase 2 of course withdrawal (late withdrawal)",
+      "date_text": "08.03.2027 – 30.04.2027",
+      "due_date": "2027-04-30",
+      "semester": "Spring semester 2027",
+      "source_key": "8d9e766fee78"
+    },
+    {
+      "title": "International Women’s Day",
+      "date_text": "March 8, 2027 (holiday)",
+      "due_date": "2027-03-08",
+      "semester": "Spring semester 2027",
+      "source_key": "3392158b697c"
+    },
+    {
+      "title": "Nauryz",
+      "date_text": "March 21-23, 2027 (24.03.2027 holiday)",
+      "due_date": "2027-03-23",
+      "semester": "Spring semester 2027",
+      "source_key": "95d6f6bfbda2"
+    },
+    {
+      "title": "Advisor Performance Satisfaction Survey",
+      "date_text": "08.03.2027 – 09.03.2027",
+      "due_date": "2027-03-09",
+      "semester": "Spring semester 2027",
+      "source_key": "3261357cc561"
+    },
+    {
+      "title": "Course Teaching Evaluation Survey (Weeks 11–13) (QAD)",
+      "date_text": "29.03.2027 – 16.04.2027",
+      "due_date": "2027-04-16",
+      "semester": "Spring semester 2027",
+      "source_key": "5d6b590a79f9"
+    },
+    {
+      "title": "Unity Day",
+      "date_text": "01.05.2027 (03.05.2027 holiday)",
+      "due_date": "2027-05-01",
+      "semester": "Spring semester 2027",
+      "source_key": "c345fa103836"
+    },
+    {
+      "title": "Defender of the Fatherland Day",
+      "date_text": "07.05.2027 (holiday)",
+      "due_date": "2027-05-07",
+      "semester": "Spring semester 2027",
+      "source_key": "72c865091d72"
+    },
+    {
+      "title": "Victory Day",
+      "date_text": "09.05.2027 (10.05.2027 holiday)",
+      "due_date": "2027-05-09",
+      "semester": "Spring semester 2027",
+      "source_key": "8b86dadd7105"
+    },
+    {
+      "title": "Classes End",
+      "date_text": "30.04.2027",
+      "due_date": "2027-04-30",
+      "semester": "Spring semester 2027",
+      "source_key": "6a3e969f5de0"
+    },
+    {
+      "title": "Spring Final Examination",
+      "date_text": "04.05.2027 – 18.05.2027",
+      "due_date": "2027-05-18",
+      "semester": "Spring semester 2027",
+      "source_key": "22366cb8b1ab"
+    },
+    {
+      "title": "Final Grade Appeal Period",
+      "date_text": "Appeals can be submitted between: 04.05.2027 – 24.05.2027",
+      "due_date": "2027-05-24",
+      "semester": "Spring semester 2027",
+      "source_key": "f9e0731cf335"
+    },
+    {
+      "title": "Summer holidays",
+      "date_text": "19.05.2027 – 20.06.2027",
+      "due_date": "2027-06-20",
+      "semester": "Spring semester 2027",
+      "source_key": "1d259d87564e"
+    },
+    {
+      "title": "Scheduling of retake examinations (FX)",
+      "date_text": "27.05.2027 – 28.05.2027",
+      "due_date": "2027-05-28",
+      "semester": "Spring semester 2027",
+      "source_key": "98710c383a41"
+    },
+    {
+      "title": "Retake examination period (FX)",
+      "date_text": "31.05.2027 – 02.06.2027",
+      "due_date": "2027-06-02",
+      "semester": "Spring semester 2027",
+      "source_key": "27f12e89ba75"
+    },
+    {
+      "title": "Period for submitting grades for retake exams (FX)",
+      "date_text": "31.05.2027 – 03.06.2027",
+      "due_date": "2027-06-03",
+      "semester": "Spring semester 2027",
+      "source_key": "3541717b4fbc"
+    },
+    {
+      "title": "(Appeals can be submitted before: 08.06.2027) Appeal Committee working days for retake exams",
+      "date_text": "31.05.2027 – 04.06.2027",
+      "due_date": "2027-06-04",
+      "semester": "Spring semester 2027",
+      "source_key": "42768b2639f0"
+    },
+    {
+      "title": "Period for submitting appeal grades for retake exams on pms.sdu.edu.kz",
+      "date_text": "31.05.2027 – 04.06.2027",
+      "due_date": "2027-06-04",
+      "semester": "Spring semester 2027",
+      "source_key": "72cc54d4f214"
+    },
+    {
+      "title": "Acceptance of applications from students to pay for a semester",
+      "date_text": "19.05.2027 – 11.06.2027",
+      "due_date": "2027-06-11",
+      "semester": "Spring semester 2027",
+      "source_key": "70636871bc4a"
+    },
+    {
+      "title": "Application period (Wish list) for the opening of the summer semester of the 2026-2027 academic year course registration process",
+      "date_text": "19.05.2027 – 04.06.2027",
+      "due_date": "2027-06-04",
+      "semester": "Spring semester 2027",
+      "source_key": "843569d07caa"
+    },
+    {
+      "title": "Opening of summer semester 2026-2027 courses on pms.sdu.edu.kz (request/meeting)",
+      "date_text": "07.06.2027 – 16.06.2027",
+      "due_date": "2027-06-16",
+      "semester": "Spring semester 2027",
+      "source_key": "8f7673b87cd8"
+    },
+    {
+      "title": "Registration period of Bachelor’s, Master’s, and PhD students for the summer semester courses of the 2026-2027 academic year on pms.sdu.edu.kz (course registration)",
+      "date_text": "14.06.2027 – 16.06.2027",
+      "due_date": "2027-06-16",
+      "semester": "Spring semester 2027",
+      "source_key": "54169b85fc10"
+    },
+    {
+      "title": "Summer semester period (Bachelor’s, Master’s, PhD)",
+      "date_text": "21.06.2027 – 23.07.2027",
+      "due_date": "2027-07-23",
+      "semester": "Spring semester 2027",
+      "source_key": "f9467cfce1b5"
+    },
+    {
+      "title": "Additional opening of the summer semester courses for the registration of Bachelor’s, Master’s, and PhD students on pms.sdu.edu.kz (extra request/meet)",
+      "date_text": "21.06.2027 – 23.06.2027",
+      "due_date": "2027-06-23",
+      "semester": "Spring semester 2027",
+      "source_key": "62236cc611e1"
+    },
+    {
+      "title": "The period of additional registration of Bachelor’s, Master’s, and PhD students for the subjects of the summer semester (extra add)",
+      "date_text": "24.06.2027 – 25.06.2027",
+      "due_date": "2027-06-25",
+      "semester": "Spring semester 2027",
+      "source_key": "c1406eabcdd4"
+    },
+    {
+      "title": "Course Teaching Evaluation Survey (CTE) (SSC)",
+      "date_text": "12.07.2027 – 23.07.2027",
+      "due_date": "2027-07-23",
+      "semester": "Spring semester 2027",
+      "source_key": "b5c3c173099e"
+    },
+    {
+      "title": "Examination period of the summer semester (Bachelor’s/Master’s/PhD)",
+      "date_text": "26.07.2027 – 28.07.2027",
+      "due_date": "2027-07-28",
+      "semester": "Spring semester 2027",
+      "source_key": "a906d9f7b21c"
+    },
+    {
+      "title": "Entry of midterm exam grades for the summer semester on pms.sdu.edu.kz",
+      "date_text": "26.07.2027 – 30.07.2027",
+      "due_date": "2027-07-30",
+      "semester": "Spring semester 2027",
+      "source_key": "09cb20bfeec9"
+    }
+  ]
+}
