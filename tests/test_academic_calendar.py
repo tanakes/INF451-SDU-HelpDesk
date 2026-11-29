@@ -182,10 +182,42 @@ def test_register_commands_uses_staff_chat_scope(monkeypatch):
     assert result == {"global": 200, "staff": 200}
     assert len(calls) == 2
     assert calls[0][1]["commands"] == main.PUBLIC_COMMANDS
+    assert "my_deadlines" in {c["command"] for c in calls[0][1]["commands"]}
     assert "scope" not in calls[0][1]
     assert calls[1][1]["scope"] == {"type": "chat", "chat_id": -1001234567890}
-    assert calls[1][1]["commands"] == main.BOT_COMMANDS
-    assert "reset_deadlines" in {c["command"] for c in calls[1][1]["commands"]}
+    assert calls[1][1]["commands"] == main.STAFF_GROUP_COMMANDS
+    staff_command_names = {c["command"] for c in calls[1][1]["commands"]}
+    assert "reset_deadlines" in staff_command_names
+    assert "my_deadlines" not in staff_command_names
+
+
+def test_help_hides_student_command_in_staff_group(isolated_db, monkeypatch):
+    sent: list[tuple[str, str]] = []
+
+    def fake_send(chat_id, text):
+        sent.append((str(chat_id), text))
+        return {"success": True}
+
+    monkeypatch.setattr(main, "_send_message", fake_send)
+    monkeypatch.setattr(main, "STAFF_GROUP_CHAT_ID", "-1001234567890")
+    monkeypatch.setattr(main, "WEBHOOK_SECRET", "")
+
+    client = TestClient(main.app)
+    staff_chat = {"id": -1001234567890, "type": "supergroup", "title": "Staff"}
+    dm_chat = {"id": 99999, "type": "private", "first_name": "Student"}
+
+    def post(update_id, chat, text):
+        return client.post("/webhook", json={
+            "update_id": update_id,
+            "message": {"message_id": update_id, "chat": chat, "text": text},
+        })
+
+    assert post(4101, staff_chat, "/help").status_code == 200
+    assert "/my_deadlines" not in sent[-1][1]
+    assert "/deadline_list" in sent[-1][1]
+
+    assert post(4102, dm_chat, "/help").status_code == 200
+    assert "/my_deadlines" in sent[-1][1]
 
 
 def test_deadline_lists_are_paged_ten_per_message(isolated_db, monkeypatch):

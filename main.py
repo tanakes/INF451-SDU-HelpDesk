@@ -127,6 +127,11 @@ STAFF_COMMANDS = [
     {"command": "stats", "description": "Help desk analytics & reports (staff group only)"},
 ]
 BOT_COMMANDS = PUBLIC_COMMANDS + STAFF_COMMANDS
+# The staff group menu should only show commands staff need there.
+# Students still keep /my_deadlines in their private-chat menu.
+STAFF_GROUP_COMMANDS = [
+    command for command in BOT_COMMANDS if command["command"] != "my_deadlines"
+]
 PAGE_SIZE = 10
 
 _SEEN_UPDATE_IDS: "OrderedDict[int, bool]" = OrderedDict()
@@ -155,10 +160,11 @@ def _require_admin(request: Request) -> None:
 
 
 def register_telegram_commands() -> dict:
-    """Register public commands globally and the full list in the staff group.
+    """Register public commands globally and staff commands in the staff group.
 
     Telegram caches command menus per chat scope, so staff commands must be
     registered with an explicit chat scope to appear in the staff group UI.
+    The student-only /my_deadlines command is left out of that scoped menu.
     """
     if not BOT_TOKEN:
         return {"global": "skipped", "staff": "skipped"}
@@ -183,7 +189,7 @@ def register_telegram_commands() -> dict:
             resp = httpx.post(
                 url,
                 json={
-                    "commands": BOT_COMMANDS,
+                    "commands": STAFF_GROUP_COMMANDS,
                     "scope": {"type": "chat", "chat_id": chat_id},
                 },
                 timeout=15,
@@ -879,6 +885,9 @@ HELP_MESSAGE = (
     "/help - Show this help\n\n"
     "Or just ask your question in Kazakh, Russian, or English."
 )
+STAFF_HELP_MESSAGE = HELP_MESSAGE.replace(
+    "/my_deadlines [page] - View upcoming academic deadlines (10 per page)\n", ""
+)
 
 
 def _format_dispatch_resource(r: dict) -> str:
@@ -1130,10 +1139,11 @@ def _process_webhook(data: dict) -> Response:
 
         # /help command
         if command == "/help":
-            result = _send_message(chat_id, HELP_MESSAGE)
+            help_message = STAFF_HELP_MESSAGE if _is_staff_chat(chat_id) else HELP_MESSAGE
+            result = _send_message(chat_id, help_message)
             if not result["success"]:
                 print(f"SEND_FAILED: {result['error']}")
-            _save_session_transcript(session_id, sender, "/help", HELP_MESSAGE)
+            _save_session_transcript(session_id, sender, "/help", help_message)
             return Response(status_code=200)
 
         # /profile command
