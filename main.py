@@ -2,6 +2,7 @@
 
 Endpoints:
   GET  /               health check
+  GET/HEAD /health     readiness check for Render and uptime monitors
   GET  /debug          admin-only env status
   GET  /test_send      admin-only test of _send_message
   GET  /check_deadlines admin-only deadline dispatch
@@ -18,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
 from threading import Lock
@@ -218,12 +220,14 @@ def get_dispatch_resource(resource_id: str) -> dict | None:
 # ---------------------------------------------------------------------------
 @app.on_event("startup")
 async def _startup():
-    init_schema()
+    """Become ready fast; do slow network work after the server is already up."""
+    started = time.monotonic()
     try:
-        result = await asyncio.to_thread(ensure_calendar_defaults)
-        print(f"STARTUP: calendar defaults {result}")
+        init_schema()
+        print(f"STARTUP: schema ready in {time.monotonic() - started:.1f}s")
     except Exception as exc:
-        print(f"STARTUP WARNING: calendar defaults failed: {exc}")
+        print(f"STARTUP WARNING: schema init failed: {exc}")
+
     missing = []
     if not BOT_TOKEN:
         missing.append("BOT_TOKEN")
@@ -234,34 +238,64 @@ async def _startup():
     else:
         print("STARTUP: All required env vars are set")
 
-    if BOT_TOKEN:
-        try:
-            print(f"STARTUP: command registration {register_telegram_commands()}")
-        except Exception as exc:
-            print(f"STARTUP WARNING: command registration failed: {exc}")
-
-        # Ensure webhook is configured with secret token when available
-        try:
-            webhook_url = f"{PUBLIC_BASE_URL}/webhook"
-            payload = {
-                "url": webhook_url,
-                "allowed_updates": ["message"],
-                "drop_pending_updates": False,
-            }
-            if WEBHOOK_SECRET:
-                payload["secret_token"] = WEBHOOK_SECRET
-            httpx.post(
-                TELEGRAM_API.format(token=BOT_TOKEN, method="setWebhook"),
-                json=payload,
-                timeout=20,
-            )
-        except Exception as exc:
-            print(f"STARTUP WARNING: Failed to set webhook: {exc}")
-
     try:
         asyncio.create_task(_deadline_scheduler_loop())
     except Exception as exc:
         print(f"STARTUP WARNING: Failed to start deadline scheduler: {exc}")
+
+    try:
+        asyncio.create_task(_post_startup_setup())
+    except Exception as exc:
+        print(f"STARTUP WARNING: Failed to start background setup: {exc}")
+
+    print(f"STARTUP: ready in {time.monotonic() - started:.1f}s")
+
+
+async def _post_startup_setup() -> None:
+    """Calendar import and Telegram setup must never delay request handling."""
+    started = time.monotonic()
+    try:
+        result = await asyncio.to_thread(ensure_calendar_defaults)
+        print(
+            f"STARTUP BG: calendar defaults {result} "
+            f"({time.monotonic() - started:.1f}s)"
+        )
+    except Exception as exc:
+        print(f"STARTUP BG WARNING: calendar defaults failed: {exc}")
+
+    if not BOT_TOKEN:
+        print("STARTUP BG WARNING: BOT_TOKEN missing; skipping Telegram setup")
+        return
+
+    try:
+        result = await asyncio.to_thread(register_telegram_commands)
+        print(
+            f"STARTUP BG: command registration {result} "
+            f"({time.monotonic() - started:.1f}s)"
+        )
+    except Exception as exc:
+        print(f"STARTUP BG WARNING: command registration failed: {exc}")
+
+    try:
+        webhook_url = f"{PUBLIC_BASE_URL}/webhook"
+        payload = {
+            "url": webhook_url,
+            "allowed_updates": ["message"],
+            "drop_pending_updates": False,
+        }
+        if WEBHOOK_SECRET:
+            payload["secret_token"] = WEBHOOK_SECRET
+        async with httpx.AsyncClient(timeout=20) as client:
+            response = await client.post(
+                TELEGRAM_API.format(token=BOT_TOKEN, method="setWebhook"),
+                json=payload,
+            )
+        print(
+            f"STARTUP BG: setWebhook {response.status_code} "
+            f"({time.monotonic() - started:.1f}s)"
+        )
+    except Exception as exc:
+        print(f"STARTUP BG WARNING: Failed to set webhook: {exc}")
 
 
 # ---------------------------------------------------------------------------
@@ -645,6 +679,12 @@ async def check_deadlines_endpoint(request: Request):
 # ---------------------------------------------------------------------------
 @app.get("/")
 async def health():
+    return {"status": "ok", "service": "sdu-helpdesk-bot"}
+
+
+@app.api_route("/health", methods=["GET", "HEAD"])
+async def healthcheck():
+    """Readiness endpoint that works for GET browsers and HEAD monitors."""
     return {"status": "ok", "service": "sdu-helpdesk-bot"}
 
 
