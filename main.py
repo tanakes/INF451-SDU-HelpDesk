@@ -96,15 +96,19 @@ CALENDAR_FINGERPRINT_KEY = "calendar_fingerprint"
 CALENDAR_SEMESTER_KEY = "calendar_semester"
 CALENDAR_FEED_KEY = "calendar_feed"
 
-BOT_COMMANDS = [
+PUBLIC_COMMANDS = [
     {"command": "start", "description": "Start the bot and show welcome menu"},
     {"command": "menu", "description": "Show topic menu"},
     {"command": "new", "description": "Start a new chat session"},
     {"command": "profile", "description": "View or set your academic profile"},
     {"command": "advisor", "description": "Escalate to a human advisor"},
+    {"command": "rate", "description": "Rate the last bot answer (up/down)"},
+    {"command": "my_deadlines", "description": "View upcoming academic deadlines"},
+    {"command": "help", "description": "Show help information"},
+]
+STAFF_COMMANDS = [
     {"command": "tickets", "description": "Show open tickets (staff group only)"},
     {"command": "resolve", "description": "Resolve/answer a ticket (staff group only)"},
-    {"command": "rate", "description": "Rate the last bot answer (up/down)"},
     {"command": "kb_edit", "description": "Edit a KB document (staff group only)"},
     {"command": "kb_add", "description": "Add a new KB document/fact (staff group only)"},
     {"command": "kb_remove", "description": "Remove a KB document (staff group only)"},
@@ -116,10 +120,10 @@ BOT_COMMANDS = [
     {"command": "deadline_list", "description": "List upcoming deadlines (staff group only)"},
     {"command": "deadline_remove", "description": "Remove a deadline (staff group only)"},
     {"command": "reset_deadlines", "description": "Restore calendar default deadlines (staff group only)"},
-    {"command": "my_deadlines", "description": "View upcoming academic deadlines"},
     {"command": "stats", "description": "Help desk analytics & reports (staff group only)"},
-    {"command": "help", "description": "Show help information"},
 ]
+BOT_COMMANDS = PUBLIC_COMMANDS + STAFF_COMMANDS
+PAGE_SIZE = 10
 
 _SEEN_UPDATE_IDS: "OrderedDict[int, bool]" = OrderedDict()
 _SEEN_MESSAGE_KEYS: "OrderedDict[str, bool]" = OrderedDict()
@@ -144,6 +148,47 @@ def _require_admin(request: Request) -> None:
         raise HTTPException(status_code=503, detail="admin endpoints disabled")
     if request.headers.get("x-admin-token") != expected:
         raise HTTPException(status_code=401, detail="unauthorized")
+
+
+def register_telegram_commands() -> dict:
+    """Register public commands globally and the full list in the staff group.
+
+    Telegram caches command menus per chat scope, so staff commands must be
+    registered with an explicit chat scope to appear in the staff group UI.
+    """
+    if not BOT_TOKEN:
+        return {"global": "skipped", "staff": "skipped"}
+
+    url = TELEGRAM_API.format(token=BOT_TOKEN, method="setMyCommands")
+    result: dict[str, object] = {}
+
+    try:
+        resp = httpx.post(url, json={"commands": PUBLIC_COMMANDS}, timeout=15)
+        result["global"] = resp.status_code
+    except Exception as exc:
+        result["global"] = f"error: {type(exc).__name__}"
+
+    try:
+        chat_id = int(STAFF_GROUP_CHAT_ID) if STAFF_GROUP_CHAT_ID else None
+    except (TypeError, ValueError):
+        chat_id = None
+    if chat_id is None:
+        result["staff"] = "skipped"
+    else:
+        try:
+            resp = httpx.post(
+                url,
+                json={
+                    "commands": BOT_COMMANDS,
+                    "scope": {"type": "chat", "chat_id": chat_id},
+                },
+                timeout=15,
+            )
+            result["staff"] = resp.status_code
+        except Exception as exc:
+            result["staff"] = f"error: {type(exc).__name__}"
+
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -191,13 +236,9 @@ async def _startup():
 
     if BOT_TOKEN:
         try:
-            httpx.post(
-                TELEGRAM_API.format(token=BOT_TOKEN, method="setMyCommands"),
-                json={"commands": BOT_COMMANDS},
-                timeout=15,
-            )
-        except Exception:
-            pass
+            print(f"STARTUP: command registration {register_telegram_commands()}")
+        except Exception as exc:
+            print(f"STARTUP WARNING: command registration failed: {exc}")
 
         # Ensure webhook is configured with secret token when available
         try:
@@ -392,6 +433,35 @@ def ensure_calendar_defaults(defaults: dict | None = None, force: bool = False) 
         "semester": semester,
         "source": str(feed.get("source", "snapshot")),
     }
+
+
+def _requested_page(text: str) -> int:
+    """Read an optional positive page number from a deadline list command."""
+    parts = text.split(None, 1)
+    if len(parts) < 2 or not parts[1].strip().isdigit():
+        return 1
+    return max(1, int(parts[1].strip()))
+
+
+def _page_slice(items: list[dict], page: int) -> tuple[list[dict], int, int]:
+    """Return one page, the effective page number, and the total page count."""
+    pages = max(1, (len(items) + PAGE_SIZE - 1) // PAGE_SIZE)
+    current = min(max(1, page), pages)
+    start = (current - 1) * PAGE_SIZE
+    return items[start:start + PAGE_SIZE], current, pages
+
+
+def _page_footer(command: str, page: int, pages: int) -> str:
+    if pages <= 1:
+        return ""
+    if page < pages:
+        return f"\n\nPage {page} of {pages} — next: /{command} {page + 1}"
+    return f"\n\nPage {page} of {pages} — no more pages."
+
+
+def _short_description(description: str, limit: int = 220) -> str:
+    text = " ".join((description or "").split())
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
 def _format_time_until(due_date_utc: str, now_dt: datetime | None = None) -> str:
@@ -646,7 +716,8 @@ HELP_MESSAGE = (
     "/tickets - Show open tickets (staff group only)\n"
     "/resolve <ticket_id> <answer> - Resolve a ticket and notify the student (staff group only)\n"
     "/stats - Full help desk report (staff group only)\n"
-    "/my_deadlines - View upcoming academic deadlines\n"
+    "/deadline_list [page] - List upcoming deadlines (staff group only)\n"
+    "/my_deadlines [page] - View upcoming academic deadlines (10 per page)\n"
     "/set_timezone <offset or IANA name> - Set bot timezone (staff group only)\n"
     "/reset_deadlines confirm - Restore SDU calendar defaults (staff group only)\n"
     "/help - Show this help\n\n"
@@ -1563,16 +1634,14 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             else:
                 advisor_items = [d for d in items if d.get("source") != CALENDAR_SOURCE]
                 calendar_items = [d for d in items if d.get("source") == CALENDAR_SOURCE]
-                shown = (advisor_items + calendar_items)[:20]
+                shown, page, pages = _page_slice(advisor_items + calendar_items, _requested_page(text))
                 lines = ["📅 Upcoming Scheduled Deadlines\n"]
                 for d in shown:
                     status = "✅ notified" if d.get("notified") else "⏳ pending"
                     origin = " 📚 calendar" if d.get("source") == CALENDAR_SOURCE else ""
-                    desc = f" — {d['description']}" if d.get("description") else ""
+                    desc = f" — {_short_description(d['description'])}" if d.get("description") else ""
                     lines.append(f"• #{d['id']} {d['title']} ({_format_local_time(d['due_date_utc'])}, {status}){origin}{desc}")
-                if len(items) > len(shown):
-                    lines.append(f"\nShowing {len(shown)} of {len(items)} deadlines.")
-                reply = "\n".join(lines)
+                reply = "\n".join(lines) + _page_footer("deadline_list", page, pages)
             _send_message(chat_id, reply)
             _save_session_transcript(session_id, sender, text, reply)
             return Response(status_code=200)
@@ -1638,15 +1707,13 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                 now_dt = datetime.now(timezone.utc)
                 advisor_items = [d for d in items if d.get("source") != CALENDAR_SOURCE]
                 calendar_items = [d for d in items if d.get("source") == CALENDAR_SOURCE]
-                shown = (advisor_items + calendar_items)[:15]
+                shown, page, pages = _page_slice(advisor_items + calendar_items, _requested_page(text))
                 lines = ["📅 Upcoming Academic Deadlines\n"]
                 for d in shown:
                     rem = _format_time_until(d["due_date_utc"], now_dt)
-                    desc = f"\n  {d['description']}" if d.get("description") else ""
+                    desc = f"\n  {_short_description(d['description'])}" if d.get("description") else ""
                     lines.append(f"• {d['title']}\n  Due: {_format_local_time(d['due_date_utc'])} ({rem}){desc}")
-                if len(items) > len(shown):
-                    lines.append(f"\nShowing {len(shown)} of {len(items)} deadlines.")
-                reply = "\n\n".join(lines)
+                reply = "\n\n".join(lines) + _page_footer("my_deadlines", page, pages)
             _send_message(chat_id, reply)
             _save_session_transcript(session_id, sender, text, reply)
             return Response(status_code=200)

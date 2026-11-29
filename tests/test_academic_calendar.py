@@ -156,3 +156,77 @@ def test_reset_deadlines_command(isolated_db, monkeypatch):
     rows = db.list_deadlines(user_id=None, include_past=True)
     assert [row["title"] for row in rows] == ["Calendar event"]
     assert rows[0]["source"] == "academic_calendar"
+
+
+def test_register_commands_uses_staff_chat_scope(monkeypatch):
+    calls = []
+
+    class FakeResponse:
+        status_code = 200
+
+    def fake_post(url, json=None, timeout=None):
+        calls.append((url, json))
+        return FakeResponse()
+
+    monkeypatch.setattr(main, "BOT_TOKEN", "test-token")
+    monkeypatch.setattr(main, "STAFF_GROUP_CHAT_ID", "-1001234567890")
+    monkeypatch.setattr(main.httpx, "post", fake_post)
+
+    result = main.register_telegram_commands()
+
+    assert result == {"global": 200, "staff": 200}
+    assert len(calls) == 2
+    assert calls[0][1]["commands"] == main.PUBLIC_COMMANDS
+    assert "scope" not in calls[0][1]
+    assert calls[1][1]["scope"] == {"type": "chat", "chat_id": -1001234567890}
+    assert calls[1][1]["commands"] == main.BOT_COMMANDS
+    assert "reset_deadlines" in {c["command"] for c in calls[1][1]["commands"]}
+
+
+def test_deadline_lists_are_paged_ten_per_message(isolated_db, monkeypatch):
+    sent: list[str] = []
+
+    def fake_send(chat_id, text):
+        sent.append(text)
+        return {"success": True}
+
+    monkeypatch.setattr(main, "_send_message", fake_send)
+    monkeypatch.setattr(main, "STAFF_GROUP_CHAT_ID", "-1001234567890")
+
+    for number in range(12):
+        db.create_deadline(
+            f"Page deadline {number + 1}",
+            f"2030-02-{number + 1:02d}T13:00:00Z",
+            created_by="-1001234567890",
+        )
+
+    client = TestClient(main.app)
+    dm_chat = {"id": 99999, "type": "private", "first_name": "Student"}
+    staff_chat = {"id": -1001234567890, "type": "supergroup", "title": "Staff"}
+
+    def post(update_id, chat, text):
+        return client.post("/webhook", json={
+            "update_id": update_id,
+            "message": {"message_id": update_id, "chat": chat, "text": text},
+        })
+
+    assert post(4001, dm_chat, "/my_deadlines").status_code == 200
+    page_one = sent[-1]
+    assert len([line for line in page_one.splitlines() if line.startswith("• ")]) == 10
+    assert "Page 1 of 2" in page_one
+    assert "next: /my_deadlines 2" in page_one
+
+    assert post(4002, dm_chat, "/my_deadlines 2").status_code == 200
+    page_two = sent[-1]
+    assert len([line for line in page_two.splitlines() if line.startswith("• ")]) == 2
+    assert "Page 2 of 2" in page_two
+    assert "no more pages" in page_two
+
+    assert post(4003, staff_chat, "/deadline_list 2").status_code == 200
+    staff_page_two = sent[-1]
+    assert len([line for line in staff_page_two.splitlines() if line.startswith("• ")]) == 2
+    assert "Page 2 of 2" in staff_page_two
+    assert "no more pages" in staff_page_two
+
+    assert post(4004, dm_chat, "/my_deadlines nope").status_code == 200
+    assert "Page 1 of 2" in sent[-1]
