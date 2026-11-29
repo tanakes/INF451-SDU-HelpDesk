@@ -230,3 +230,20 @@ def test_deadline_lists_are_paged_ten_per_message(isolated_db, monkeypatch):
 
     assert post(4004, dm_chat, "/my_deadlines nope").status_code == 200
     assert "Page 1 of 2" in sent[-1]
+
+
+def test_delete_all_deadlines_restarts_postgres_ids(monkeypatch):
+    queries: list[str] = []
+
+    def fake_exec(query, params=(), fetch=None):
+        queries.append(query)
+        if query.startswith("DELETE FROM deadlines"):
+            return [(1,), (2,)]
+        return None
+
+    monkeypatch.setattr(db, "_use_db", True)
+    monkeypatch.setattr(db, "_db_exec", fake_exec)
+
+    assert db.delete_all_deadlines() == 2
+    assert queries[0] == "DELETE FROM deadlines RETURNING id"
+    assert any("setval" in query and "pg_get_serial_sequence" in query for query in queries)

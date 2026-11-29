@@ -937,13 +937,18 @@ def delete_deadlines_by_source(source: str) -> int:
 
 
 def delete_all_deadlines() -> int:
-    """Delete every deadline. Returns the number removed."""
+    """Delete every deadline and restart IDs at 1. Returns the number removed."""
     if _use_db:
         try:
             rows = _db_exec("DELETE FROM deadlines RETURNING id", fetch="all") or []
-            return len(rows)
         except Exception:
             return 0
+        # Reset the SERIAL generator so a reset reload starts numbering at #1.
+        try:
+            _db_exec("SELECT setval(pg_get_serial_sequence('deadlines', 'id'), 1, false)")
+        except Exception:
+            pass
+        return len(rows)
     rows = _load("deadlines.json")
     if rows:
         _save("deadlines.json", [])
