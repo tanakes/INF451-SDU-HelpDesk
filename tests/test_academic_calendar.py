@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -42,10 +43,13 @@ def test_parse_calendar_dedupes_and_parses_dates():
     assert len(events) == 4
     assert all(event["semester"] != "Fall semester preparation" for event in events)
     by_title = {event["title"]: event for event in events}
+    assert by_title["Add/drop window"]["start_date"] == "2026-09-02"
     assert by_title["Add/drop window"]["due_date"] == "2026-09-07"
     assert by_title["International Women’s Day"]["due_date"] == "2027-03-08"
+    assert by_title["Nauryz"]["start_date"] == "2027-03-21"
     assert by_title["Nauryz"]["due_date"] == "2027-03-23"
     assert len({event["source_key"] for event in events}) == 4
+    assert [event["start_date"] for event in events] == sorted(event["start_date"] for event in events)
 
 
 def test_load_defaults_uses_snapshot_when_site_fails(tmp_path, monkeypatch):
@@ -116,7 +120,8 @@ def test_calendar_defaults_seed_once_and_keep_advisor_rows(isolated_db, monkeypa
     changed = main.ensure_calendar_defaults(defaults=_feed(title="New calendar event"), force=True)
     assert changed["status"] == "updated"
     titles = [row["title"] for row in db.list_deadlines(user_id=None, include_past=True)]
-    assert titles == ["New calendar event", "Advisor deadline"]
+    # Advisor IDs stay stable; refresh appends new calendar rows in reminder-date order.
+    assert titles == ["Advisor deadline", "New calendar event"]
 
 
 def test_reset_deadlines_command(isolated_db, monkeypatch):
@@ -212,19 +217,19 @@ def test_deadline_lists_are_paged_ten_per_message(isolated_db, monkeypatch):
 
     assert post(4001, dm_chat, "/my_deadlines").status_code == 200
     page_one = sent[-1]
-    assert len([line for line in page_one.splitlines() if line.startswith("• ")]) == 10
+    assert len(re.findall(r"(?m)^#\d+ ", page_one)) == 10
     assert "Page 1 of 2" in page_one
     assert "next: /my_deadlines 2" in page_one
 
     assert post(4002, dm_chat, "/my_deadlines 2").status_code == 200
     page_two = sent[-1]
-    assert len([line for line in page_two.splitlines() if line.startswith("• ")]) == 2
+    assert len(re.findall(r"(?m)^#\d+ ", page_two)) == 2
     assert "Page 2 of 2" in page_two
     assert "no more pages" in page_two
 
     assert post(4003, staff_chat, "/deadline_list 2").status_code == 200
     staff_page_two = sent[-1]
-    assert len([line for line in staff_page_two.splitlines() if line.startswith("• ")]) == 2
+    assert len(re.findall(r"(?m)^#\d+ ", staff_page_two)) == 2
     assert "Page 2 of 2" in staff_page_two
     assert "no more pages" in staff_page_two
 
@@ -247,3 +252,74 @@ def test_delete_all_deadlines_restarts_postgres_ids(monkeypatch):
     assert db.delete_all_deadlines() == 2
     assert queries[0] == "DELETE FROM deadlines RETURNING id"
     assert any("setval" in query and "pg_get_serial_sequence" in query for query in queries)
+
+
+def test_interval_creates_start_and_end_reminders_in_date_order(isolated_db):
+    start = (date.today() + timedelta(days=10)).isoformat()
+    end = (date.today() + timedelta(days=20)).isoformat()
+    feed = {
+        "source": "snapshot",
+        "events": [{
+            "title": "Winter Final Examinations",
+            "date_text": f"{start} – {end}",
+            "start_date": start,
+            "due_date": end,
+            "semester": "Fall semester 2026",
+            "source_key": "winter-finals",
+        }],
+    }
+
+    result = main.ensure_calendar_defaults(defaults=feed, force=True)
+    assert result["imported"] == 2
+
+    rows = db.list_deadlines(user_id=None, include_past=True)
+    assert [row["id"] for row in rows] == [1, 2]
+    assert [row["reminder_kind"] for row in rows] == ["start", "end"]
+    assert rows[0]["due_date_utc"].endswith("T04:00:00Z")
+    assert rows[1]["due_date_utc"].endswith("T18:59:00Z")
+    assert rows[0]["due_date_utc"] < rows[1]["due_date_utc"]
+
+    now_dt = datetime.now(timezone.utc)
+    start_card = main._deadline_card(rows[0], now_dt)
+    end_card = main._deadline_card(rows[1], now_dt)
+    assert "#1 Winter Final Examinations" in start_card
+    assert "🗓" in start_card and "→" in start_card
+    assert "Starts:" in start_card and "Ends:" in end_card
+
+
+def test_calendar_refresh_restarts_ids_without_advisor_rows(isolated_db):
+    start = (date.today() + timedelta(days=10)).isoformat()
+    end = (date.today() + timedelta(days=20)).isoformat()
+    feed = {
+        "source": "snapshot",
+        "events": [{
+            "title": "Winter Final Examinations",
+            "date_text": f"{start} – {end}",
+            "start_date": start,
+            "due_date": end,
+            "semester": "Fall semester 2026",
+            "source_key": "winter-finals",
+        }],
+    }
+
+    assert main.ensure_calendar_defaults(defaults=feed, force=True)["imported"] == 2
+    assert [row["id"] for row in db.list_deadlines(user_id=None, include_past=True)] == [1, 2]
+
+    assert main.ensure_calendar_defaults(defaults=feed, force=True)["imported"] == 2
+    assert [row["id"] for row in db.list_deadlines(user_id=None, include_past=True)] == [1, 2]
+
+
+def test_reminder_messages_label_start_and_end(isolated_db, monkeypatch):
+    due = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    db.create_deadline("Start event", due, reminder_kind="start")
+    db.create_deadline("End event", due, reminder_kind="end")
+
+    sent: list[str] = []
+    monkeypatch.setattr(main, "BOT_TOKEN", "test-token")
+    monkeypatch.setattr(main, "STAFF_GROUP_CHAT_ID", "")
+    monkeypatch.setattr(main, "_send_message", lambda chat_id, text: sent.append(text) or {"success": True})
+    monkeypatch.setattr(main, "list_known_student_chat_ids", lambda exclude_ids=None: ["12345"])
+
+    assert main._dispatch_due_deadlines(24) == 2
+    assert any("Start event" in text and "Starts:" in text for text in sent)
+    assert any("End event" in text and "Ends:" in text for text in sent)

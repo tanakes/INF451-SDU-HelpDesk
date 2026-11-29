@@ -258,11 +258,14 @@ def init_schema() -> None:
                 )
                 """
             )
-            # Deadline provenance: calendar defaults vs advisor-created rows.
+            # Deadline provenance and interval reminder metadata.
             for statement in (
                 "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS source TEXT DEFAULT 'advisor'",
                 "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS source_key TEXT",
                 "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS semester TEXT",
+                "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS start_date_utc TEXT",
+                "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS end_date_utc TEXT",
+                "ALTER TABLE deadlines ADD COLUMN IF NOT EXISTS reminder_kind TEXT DEFAULT 'single'",
             ):
                 try:
                     _db_exec(statement)
@@ -794,20 +797,25 @@ def create_deadline(
     source: str = "advisor",
     source_key: str = "",
     semester: str = "",
+    start_date_utc: str = "",
+    end_date_utc: str = "",
+    reminder_kind: str = "single",
 ) -> dict:
     """Create a deadline reminder and return the saved record."""
     now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    start_date_utc = start_date_utc or due_date_utc
+    end_date_utc = end_date_utc or due_date_utc
     if _use_db:
         try:
             row = _db_exec(
                 """
                 INSERT INTO deadlines (title, description, due_date_utc, user_id, created_by, notified, created_at,
-                                       source, source_key, semester)
-                VALUES (%s, %s, %s, %s, %s, 0, %s, %s, %s, %s)
+                                       source, source_key, semester, start_date_utc, end_date_utc, reminder_kind)
+                VALUES (%s, %s, %s, %s, %s, 0, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id
                 """,
                 (title, description, due_date_utc, str(user_id), str(created_by), now_utc,
-                 source, source_key, semester),
+                 source, source_key, semester, start_date_utc, end_date_utc, reminder_kind),
                 fetch="one",
             )
             dl_id = row[0] if row else None
@@ -824,6 +832,9 @@ def create_deadline(
                 "source": source,
                 "source_key": source_key,
                 "semester": semester,
+                "start_date_utc": start_date_utc,
+                "end_date_utc": end_date_utc,
+                "reminder_kind": reminder_kind,
             }
         except Exception:
             pass
@@ -842,6 +853,9 @@ def create_deadline(
         "source": source,
         "source_key": source_key,
         "semester": semester,
+        "start_date_utc": start_date_utc,
+        "end_date_utc": end_date_utc,
+        "reminder_kind": reminder_kind,
     }
     rows.append(record)
     _save("deadlines.json", rows)
@@ -861,9 +875,9 @@ def list_deadlines(user_id: str | None = None, include_past: bool = False) -> li
             raw = _db_exec(
                 """
                 SELECT id, title, description, due_date_utc, user_id, created_by, notified, notified_at, created_at,
-                       source, source_key, semester
+                       source, source_key, semester, start_date_utc, end_date_utc, reminder_kind
                 FROM deadlines
-                ORDER BY due_date_utc ASC, id ASC
+                ORDER BY id ASC
                 """,
                 fetch="all",
             ) or []
@@ -881,13 +895,16 @@ def list_deadlines(user_id: str | None = None, include_past: bool = False) -> li
                     "source": r[9] or "advisor",
                     "source_key": r[10] or "",
                     "semester": r[11] or "",
+                    "start_date_utc": r[12] or r[3],
+                    "end_date_utc": r[13] or r[3],
+                    "reminder_kind": r[14] or "single",
                 }
                 for r in raw
             ]
         except Exception:
             rows = []
     if not rows and not _use_db:
-        rows = sorted(_load("deadlines.json"), key=lambda r: (r.get("due_date_utc", ""), int(r.get("id", 0))))
+        rows = sorted(_load("deadlines.json"), key=lambda r: int(r.get("id", 0)))
 
     result = []
     for r in rows:
@@ -898,6 +915,9 @@ def list_deadlines(user_id: str | None = None, include_past: bool = False) -> li
         r.setdefault("source", "advisor")
         r.setdefault("source_key", "")
         r.setdefault("semester", "")
+        r.setdefault("start_date_utc", r.get("due_date_utc", ""))
+        r.setdefault("end_date_utc", r.get("due_date_utc", ""))
+        r.setdefault("reminder_kind", "single")
         result.append(r)
     return result
 

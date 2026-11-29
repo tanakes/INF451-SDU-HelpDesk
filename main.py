@@ -381,8 +381,9 @@ def _parse_due_date_utc(raw: str) -> str | None:
 def ensure_calendar_defaults(defaults: dict | None = None, force: bool = False) -> dict:
     """Seed/refresh deadline reminders from the SDU academic calendar.
 
-    Calendar rows are replaced as a unit; advisor-created deadlines are never
-    touched. The fingerprint makes routine restarts a no-op.
+    Interval events produce two reminders: one at the start (09:00 local) and
+    one at the end (23:59 local). Calendar rows are replaced as a unit;
+    advisor-created deadlines are never touched. IDs follow reminder-date order.
     """
     feed = defaults if defaults is not None else academic_calendar.load_defaults()
     events = list(feed.get("events") or [])
@@ -398,38 +399,94 @@ def ensure_calendar_defaults(defaults: dict | None = None, force: bool = False) 
 
     tz, _ = _get_timezone()
     today_local = datetime.now(tz).date()
-    delete_deadlines_by_source(CALENDAR_SOURCE)
+    existing = list_deadlines(user_id=None, include_past=True)
+    if any(str(item.get("source")) != CALENDAR_SOURCE for item in existing):
+        delete_deadlines_by_source(CALENDAR_SOURCE)
+    else:
+        # No advisor rows to preserve: restart numbering with the refreshed feed.
+        delete_all_deadlines()
 
-    imported = 0
+    reminders: list[dict] = []
     for event in events:
         try:
+            start = date.fromisoformat(str(event.get("start_date") or event.get("due_date", "")))
             due = date.fromisoformat(str(event.get("due_date", "")))
-        except ValueError:
+        except (ValueError, TypeError):
             continue
         if due < today_local:
             continue
-        due_utc = _parse_due_date_utc(event["due_date"])
-        if not due_utc:
+
+        title = str(event.get("title", "")).strip()[:180]
+        if not title:
             continue
-        description = f"{event.get('semester', '')} · {event.get('date_text', '')} · SDU Academic Calendar"
+        semester_name = str(event.get("semester", ""))
+        base_key = str(event.get("source_key", ""))
+        if start == due:
+            date_text = start.strftime("%d.%m.%Y")
+        else:
+            date_text = f"{start.strftime('%d.%m.%Y')} – {due.strftime('%d.%m.%Y')}"
+        description = f"{semester_name} · {date_text} · SDU Academic Calendar"[:400]
+        start_utc = _parse_due_date_utc(f"{start.isoformat()} 09:00")
+        end_utc = _parse_due_date_utc(f"{due.isoformat()} 23:59")
+
+        if start != due:
+            if start >= today_local and start_utc:
+                reminders.append({
+                    "title": title,
+                    "due_utc": start_utc,
+                    "start_utc": start_utc,
+                    "end_utc": end_utc or start_utc,
+                    "kind": "start",
+                    "source_key": f"{base_key}:start",
+                    "semester": semester_name,
+                    "description": description,
+                })
+            if end_utc:
+                reminders.append({
+                    "title": title,
+                    "due_utc": end_utc,
+                    "start_utc": start_utc or end_utc,
+                    "end_utc": end_utc,
+                    "kind": "end",
+                    "source_key": f"{base_key}:end",
+                    "semester": semester_name,
+                    "description": description,
+                })
+        else:
+            if end_utc:
+                reminders.append({
+                    "title": title,
+                    "due_utc": end_utc,
+                    "start_utc": end_utc,
+                    "end_utc": end_utc,
+                    "kind": "single",
+                    "source_key": f"{base_key}:single",
+                    "semester": semester_name,
+                    "description": description,
+                })
+
+    reminders.sort(key=lambda item: (item["due_utc"], item["title"]))
+    for reminder in reminders:
         create_deadline(
-            title=str(event.get("title", ""))[:180],
-            due_date_utc=due_utc,
+            title=reminder["title"],
+            due_date_utc=reminder["due_utc"],
             user_id="all",
             created_by=CALENDAR_SOURCE,
-            description=description[:400],
+            description=reminder["description"],
             source=CALENDAR_SOURCE,
-            source_key=str(event.get("source_key", "")),
-            semester=str(event.get("semester", "")),
+            source_key=reminder["source_key"],
+            semester=reminder["semester"],
+            start_date_utc=reminder["start_utc"],
+            end_date_utc=reminder["end_utc"],
+            reminder_kind=reminder["kind"],
         )
-        imported += 1
 
     set_setting(CALENDAR_FINGERPRINT_KEY, fingerprint)
     set_setting(CALENDAR_SEMESTER_KEY, semester)
     set_setting(CALENDAR_FEED_KEY, str(feed.get("source", "snapshot")))
     return {
         "status": "updated",
-        "imported": imported,
+        "imported": len(reminders),
         "semester": semester,
         "source": str(feed.get("source", "snapshot")),
     }
@@ -485,6 +542,43 @@ def _format_time_until(due_date_utc: str, now_dt: datetime | None = None) -> str
     return f"in {hours}h {mins}m"
 
 
+def _format_local_date(value: str) -> str:
+    try:
+        dt = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        tz, _ = _get_timezone()
+        return dt.astimezone(tz).strftime("%d.%m.%Y")
+    except (ValueError, AttributeError):
+        return str(value)[:10]
+
+
+def _reminder_label(dl: dict) -> str:
+    return {
+        "start": "Starts",
+        "end": "Ends",
+    }.get(str(dl.get("reminder_kind") or "single"), "Due")
+
+
+def _deadline_card(dl: dict, now_dt: datetime) -> str:
+    lines = [f"#{dl['id']} {dl['title']}"]
+    start = _format_local_date(dl.get("start_date_utc") or dl["due_date_utc"])
+    end = _format_local_date(dl.get("end_date_utc") or dl["due_date_utc"])
+    lines.append(f"🗓 {start}" if start == end else f"🗓 {start} → {end}")
+    remaining = _format_time_until(dl["due_date_utc"], now_dt)
+    lines.append(f"⏰ {_reminder_label(dl)}: {_format_local_time(dl['due_date_utc'])} · {remaining}")
+
+    origin = "📚 calendar" if dl.get("source") == CALENDAR_SOURCE else "👤 advisor"
+    status = "✅ notified" if dl.get("notified") else "⏳ pending"
+    meta = f"{origin} · {status}"
+    if dl.get("semester"):
+        meta += f" · {dl['semester']}"
+    lines.append(meta)
+    if dl.get("source") != CALENDAR_SOURCE and dl.get("description"):
+        lines.append(f"📝 {_short_description(dl['description'], 120)}")
+    return "\n   ".join(lines)
+
+
 def _dispatch_due_deadlines(window_hours: int = 24) -> int:
     with _DISPATCH_LOCK:
         return _dispatch_due_deadlines_locked(window_hours)
@@ -508,7 +602,8 @@ def _dispatch_due_deadlines_locked(window_hours: int) -> int:
         msg = (
             f"⏰ Academic Deadline Reminder\n\n"
             f"{dl['title']}\n"
-            f"Due: {_format_local_time(dl['due_date_utc'])} ({_format_time_until(dl['due_date_utc'], now_dt)})"
+            f"{_reminder_label(dl)}: {_format_local_time(dl['due_date_utc'])} "
+            f"({_format_time_until(dl['due_date_utc'], now_dt)})"
             f"{desc_line}"
         )
         targets = (
@@ -1632,16 +1727,15 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             if not items:
                 reply = "📅 No upcoming deadlines scheduled."
             else:
-                advisor_items = [d for d in items if d.get("source") != CALENDAR_SOURCE]
-                calendar_items = [d for d in items if d.get("source") == CALENDAR_SOURCE]
-                shown, page, pages = _page_slice(advisor_items + calendar_items, _requested_page(text))
-                lines = ["📅 Upcoming Scheduled Deadlines\n"]
-                for d in shown:
-                    status = "✅ notified" if d.get("notified") else "⏳ pending"
-                    origin = " 📚 calendar" if d.get("source") == CALENDAR_SOURCE else ""
-                    desc = f" — {_short_description(d['description'])}" if d.get("description") else ""
-                    lines.append(f"• #{d['id']} {d['title']} ({_format_local_time(d['due_date_utc'])}, {status}){origin}{desc}")
-                reply = "\n".join(lines) + _page_footer("deadline_list", page, pages)
+                ordered = sorted(items, key=lambda d: int(d.get("id") or 0))
+                shown, page, pages = _page_slice(ordered, _requested_page(text))
+                now_dt = datetime.now(timezone.utc)
+                header = (
+                    f"📅 Upcoming Scheduled Deadlines · {len(shown)} of {len(items)}\n"
+                    f"Ordered by reminder date · page {page} of {pages}"
+                )
+                cards = [_deadline_card(d, now_dt) for d in shown]
+                reply = header + "\n\n" + "\n\n".join(cards) + _page_footer("deadline_list", page, pages)
             _send_message(chat_id, reply)
             _save_session_transcript(session_id, sender, text, reply)
             return Response(status_code=200)
@@ -1705,15 +1799,14 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                 reply = "📅 No upcoming academic deadlines right now."
             else:
                 now_dt = datetime.now(timezone.utc)
-                advisor_items = [d for d in items if d.get("source") != CALENDAR_SOURCE]
-                calendar_items = [d for d in items if d.get("source") == CALENDAR_SOURCE]
-                shown, page, pages = _page_slice(advisor_items + calendar_items, _requested_page(text))
-                lines = ["📅 Upcoming Academic Deadlines\n"]
-                for d in shown:
-                    rem = _format_time_until(d["due_date_utc"], now_dt)
-                    desc = f"\n  {_short_description(d['description'])}" if d.get("description") else ""
-                    lines.append(f"• {d['title']}\n  Due: {_format_local_time(d['due_date_utc'])} ({rem}){desc}")
-                reply = "\n\n".join(lines) + _page_footer("my_deadlines", page, pages)
+                ordered = sorted(items, key=lambda d: int(d.get("id") or 0))
+                shown, page, pages = _page_slice(ordered, _requested_page(text))
+                header = (
+                    f"📅 Upcoming Academic Deadlines · {len(shown)} of {len(items)}\n"
+                    f"Ordered by reminder date · page {page} of {pages}"
+                )
+                cards = [_deadline_card(d, now_dt) for d in shown]
+                reply = header + "\n\n" + "\n\n".join(cards) + _page_footer("my_deadlines", page, pages)
             _send_message(chat_id, reply)
             _save_session_transcript(session_id, sender, text, reply)
             return Response(status_code=200)

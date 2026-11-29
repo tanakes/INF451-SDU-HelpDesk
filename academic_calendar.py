@@ -61,16 +61,19 @@ def _parse_dates(raw: str) -> list[date]:
         month = _MONTHS.get(match.group(1).lower())
         if not month:
             continue
+        year = int(match.group(4))
         try:
-            found.append((match.start(), date(int(match.group(4)), month, int(match.group(3) or match.group(2)))))
+            found.append((match.start(2), date(year, month, int(match.group(2)))))
+            if match.group(3):
+                found.append((match.start(3), date(year, month, int(match.group(3)))))
         except ValueError:
             continue
     return [value for _, value in sorted(found, key=lambda item: item[0])]
 
 
-def _source_key(semester: str, due_date: str, title: str) -> str:
+def _source_key(semester: str, start_date: str, due_date: str, title: str) -> str:
     normalized = re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
-    seed = f"{semester}|{due_date}|{normalized}".encode("utf-8")
+    seed = f"{semester}|{start_date}|{due_date}|{normalized}".encode("utf-8")
     return hashlib.sha1(seed).hexdigest()[:12]
 
 
@@ -92,7 +95,7 @@ def parse_calendar(html_text: str) -> dict:
     headings = [(start, name) for start, name in headings if start < student_end]
 
     events: list[dict] = []
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, str]] = set()
 
     for index, (start, semester) in enumerate(headings):
         end = headings[index + 1][0] if index + 1 < len(headings) else student_end
@@ -103,20 +106,28 @@ def parse_calendar(html_text: str) -> dict:
             dates = _parse_dates(date_text)
             if not title or not dates:
                 continue
+            start_date = dates[0].isoformat()
             due_date = dates[-1].isoformat()
             normalized = re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
-            dedupe_key = (due_date, normalized)
+            dedupe_key = (start_date, due_date, normalized)
             if dedupe_key in seen:
                 continue
             seen.add(dedupe_key)
             events.append({
                 "title": title,
                 "date_text": date_text,
+                "start_date": start_date,
                 "due_date": due_date,
                 "semester": semester,
-                "source_key": _source_key(semester, due_date, title),
+                "source_key": _source_key(semester, start_date, due_date, title),
             })
 
+    events.sort(key=lambda event: (
+        event.get("start_date", ""),
+        event.get("due_date", ""),
+        event.get("semester", ""),
+        event.get("title", ""),
+    ))
     return {
         "semesters": [name for _, name in headings],
         "events": events,
@@ -160,7 +171,7 @@ def current_semester(events: list[dict], now: datetime | None = None) -> str:
     semesters: dict[str, list[date]] = {}
     for event in events:
         try:
-            due = date.fromisoformat(event["due_date"])
+            due = date.fromisoformat(str(event.get("start_date") or event["due_date"]))
         except (KeyError, ValueError, TypeError):
             continue
         semesters.setdefault(event.get("semester", ""), []).append(due)
