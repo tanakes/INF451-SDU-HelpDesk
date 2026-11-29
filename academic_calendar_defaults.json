@@ -2,7 +2,8 @@
   "url": "https://sdu.edu.kz/en/academic-calendar/",
   "semesters": [
     "Fall semester 2026",
-    "Spring semester 2027"
+    "Spring semester 2027",
+    "Summer semester 2027"
   ],
   "events": [
     {
@@ -362,16 +363,16 @@
       "date_text": "19.05.2027 – 04.06.2027",
       "start_date": "2027-05-19",
       "due_date": "2027-06-04",
-      "semester": "Spring semester 2027",
-      "source_key": "5cb2f2aac246"
+      "semester": "Summer semester 2027",
+      "source_key": "ad2951936277"
     },
     {
       "title": "Acceptance of applications from students to pay for a semester",
       "date_text": "19.05.2027 – 11.06.2027",
       "start_date": "2027-05-19",
       "due_date": "2027-06-11",
-      "semester": "Spring semester 2027",
-      "source_key": "78299ef3853c"
+      "semester": "Summer semester 2027",
+      "source_key": "f5fd05492e8d"
     },
     {
       "title": "Summer holidays",
@@ -426,64 +427,64 @@
       "date_text": "07.06.2027 – 16.06.2027",
       "start_date": "2027-06-07",
       "due_date": "2027-06-16",
-      "semester": "Spring semester 2027",
-      "source_key": "c4d2ec48ae57"
+      "semester": "Summer semester 2027",
+      "source_key": "919978fea5df"
     },
     {
       "title": "Registration period of Bachelor’s, Master’s, and PhD students for the summer semester courses of the 2026-2027 academic year on pms.sdu.edu.kz (course registration)",
       "date_text": "14.06.2027 – 16.06.2027",
       "start_date": "2027-06-14",
       "due_date": "2027-06-16",
-      "semester": "Spring semester 2027",
-      "source_key": "e43ca0cd4de0"
+      "semester": "Summer semester 2027",
+      "source_key": "a38dc40600a4"
     },
     {
       "title": "Additional opening of the summer semester courses for the registration of Bachelor’s, Master’s, and PhD students on pms.sdu.edu.kz (extra request/meet)",
       "date_text": "21.06.2027 – 23.06.2027",
       "start_date": "2027-06-21",
       "due_date": "2027-06-23",
-      "semester": "Spring semester 2027",
-      "source_key": "dfbe982c7a96"
+      "semester": "Summer semester 2027",
+      "source_key": "178a209d614b"
     },
     {
       "title": "Summer semester period (Bachelor’s, Master’s, PhD)",
       "date_text": "21.06.2027 – 23.07.2027",
       "start_date": "2027-06-21",
       "due_date": "2027-07-23",
-      "semester": "Spring semester 2027",
-      "source_key": "ba467c97e737"
+      "semester": "Summer semester 2027",
+      "source_key": "348d4a0e7c65"
     },
     {
       "title": "The period of additional registration of Bachelor’s, Master’s, and PhD students for the subjects of the summer semester (extra add)",
       "date_text": "24.06.2027 – 25.06.2027",
       "start_date": "2027-06-24",
       "due_date": "2027-06-25",
-      "semester": "Spring semester 2027",
-      "source_key": "c9bfca166ed4"
+      "semester": "Summer semester 2027",
+      "source_key": "63710ea5a0af"
     },
     {
       "title": "Course Teaching Evaluation Survey (CTE) (SSC)",
       "date_text": "12.07.2027 – 23.07.2027",
       "start_date": "2027-07-12",
       "due_date": "2027-07-23",
-      "semester": "Spring semester 2027",
-      "source_key": "d7a815f8ef0e"
+      "semester": "Summer semester 2027",
+      "source_key": "91e37587b15e"
     },
     {
       "title": "Examination period of the summer semester (Bachelor’s/Master’s/PhD)",
       "date_text": "26.07.2027 – 28.07.2027",
       "start_date": "2027-07-26",
       "due_date": "2027-07-28",
-      "semester": "Spring semester 2027",
-      "source_key": "147f65c9363b"
+      "semester": "Summer semester 2027",
+      "source_key": "98943c717379"
     },
     {
       "title": "Entry of midterm exam grades for the summer semester on pms.sdu.edu.kz",
       "date_text": "26.07.2027 – 30.07.2027",
       "start_date": "2027-07-26",
       "due_date": "2027-07-30",
-      "semester": "Spring semester 2027",
-      "source_key": "036a5878a6e1"
+      "semester": "Summer semester 2027",
+      "source_key": "10ed0dbb4952"
     }
   ]
 }

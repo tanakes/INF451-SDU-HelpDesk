@@ -52,6 +52,25 @@ def test_parse_calendar_dedupes_and_parses_dates():
     assert [event["start_date"] for event in events] == sorted(event["start_date"] for event in events)
 
 
+def test_parse_calendar_labels_summer_semester_toggle_section():
+    html = """
+    <h2>Spring semester 2027</h2>
+    <p><strong>18.01.2027</strong><br>Classes start</p>
+    <a href="" class="elementor-toggle-title">Summer semester 2027</a>
+    <p><strong>26.07.2027 – 30.07.2027</strong><br>Entry of midterm exam grades for the summer semester</p>
+    <h2>Academic Calendar for 2026-2027</h2>
+    <p><strong>01.01.2020</strong><br>Staff-only event</p>
+    """
+
+    parsed = academic_calendar.parse_calendar(html)
+
+    assert parsed["semesters"] == ["Spring semester 2027", "Summer semester 2027"]
+    by_title = {event["title"]: event for event in parsed["events"]}
+    assert by_title["Classes start"]["semester"] == "Spring semester 2027"
+    assert by_title["Entry of midterm exam grades for the summer semester"]["semester"] == "Summer semester 2027"
+    assert "Staff-only event" not in by_title
+
+
 def test_load_defaults_uses_snapshot_when_site_fails(tmp_path, monkeypatch):
     snapshot = tmp_path / "calendar.json"
     snapshot.write_text(

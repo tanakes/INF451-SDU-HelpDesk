@@ -22,6 +22,12 @@ _SEMESTER_HEADING_RE = re.compile(
     r"<h[1-4][^>]*>\s*((?:Fall|Spring|Summer)\s+semester\s+\d{4})\s*</h[1-4]>",
     re.IGNORECASE,
 )
+# The summer semester is rendered as an Elementor toggle title, not a heading.
+_TOGGLE_SEMESTER_HEADING_RE = re.compile(
+    r"<a[^>]*class=[\"'][^\"']*elementor-toggle-title[^\"']*[\"'][^>]*>\s*"
+    r"((?:Fall|Spring|Summer)\s+semester\s+\d{4})\s*</a>",
+    re.IGNORECASE,
+)
 _ANY_H2_RE = re.compile(r"<h2[^>]*>([\s\S]*?)</h2>", re.IGNORECASE)
 _EVENT_RE = re.compile(
     r"<p[^>]*>\s*<strong>\s*([^<]+?)\s*</strong>\s*<\s*br\s*/?\s*>\s*([\s\S]*?)</p>",
@@ -83,6 +89,11 @@ def parse_calendar(html_text: str) -> dict:
     text = re.sub(r"<style[\s\S]*?</style>", " ", text, flags=re.IGNORECASE)
 
     headings = [(m.start(), _clean(m.group(1))) for m in _SEMESTER_HEADING_RE.finditer(text)]
+    headings.extend(
+        (m.start(), _clean(m.group(1)))
+        for m in _TOGGLE_SEMESTER_HEADING_RE.finditer(text)
+    )
+    headings.sort(key=lambda item: item[0])
     if not headings:
         return {"semesters": [], "events": []}
 
