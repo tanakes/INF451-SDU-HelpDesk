@@ -15,12 +15,14 @@ Env vars:
 from __future__ import annotations
 
 import asyncio
+import anyio
 import hashlib
 import json
 import os
 import re
 import time
 from collections import OrderedDict
+from functools import partial
 from datetime import date, datetime, timedelta, timezone
 from threading import Lock
 
@@ -342,12 +344,31 @@ def _resolve_timezone(value: str):
     return timezone(delta), _offset_value(delta)
 
 
+_TIMEZONE_CACHE = None
+_TZ_CACHE_LOCK = Lock()
+
+
 def _get_timezone():
-    raw = get_setting(TIMEZONE_SETTING_KEY, DEFAULT_TIMEZONE)
-    try:
-        return _resolve_timezone(raw)
-    except ValueError:
-        return _resolve_timezone(DEFAULT_TIMEZONE)
+    """Read the timezone setting once per process, not once per rendered line."""
+    global _TIMEZONE_CACHE
+    if _TIMEZONE_CACHE is not None:
+        return _TIMEZONE_CACHE
+    with _TZ_CACHE_LOCK:
+        if _TIMEZONE_CACHE is not None:
+            return _TIMEZONE_CACHE
+        raw = get_setting(TIMEZONE_SETTING_KEY, DEFAULT_TIMEZONE)
+        try:
+            resolved = _resolve_timezone(raw)
+        except ValueError:
+            resolved = _resolve_timezone(DEFAULT_TIMEZONE)
+        _TIMEZONE_CACHE = resolved
+        return resolved
+
+
+def _clear_timezone_cache() -> None:
+    global _TIMEZONE_CACHE
+    with _TZ_CACHE_LOCK:
+        _TIMEZONE_CACHE = None
 
 
 def _format_local_time(due_date_utc: str) -> str:
@@ -1023,6 +1044,10 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
     except Exception:
         return Response(status_code=200)
 
+    return await anyio.to_thread.run_sync(_process_webhook, data)
+
+
+def _process_webhook(data: dict) -> Response:
     update_id = data.get("update_id")
     if isinstance(update_id, int) and _mark_seen(_SEEN_UPDATE_IDS, update_id):
         return Response(status_code=200)
@@ -1701,6 +1726,7 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
                     )
                 else:
                     set_setting(TIMEZONE_SETTING_KEY, canonical)
+                    _clear_timezone_cache()
                     label = _offset_label(datetime.now(tz))
                     reply = (
                         f"✅ Timezone set to {canonical} ({label}).\n"
@@ -2040,7 +2066,7 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
         if location_reply:
             reply = location_reply
         else:
-            reply = await answer(text, NVIDIA_API_KEY, profile=profile)
+            reply = anyio.from_thread.run(partial(answer, profile=profile), text, NVIDIA_API_KEY)
 
         # Handle source citation — use actual source_label from KB docs
         import re as _re

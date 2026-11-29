@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Optional
@@ -26,6 +27,8 @@ if DATABASE_URL:
     except Exception:
         _psycopg = None
         _use_db = False
+
+_THREAD = threading.local()
 
 
 def _path(name: str) -> str:
@@ -102,10 +105,31 @@ def tx():
     yield None
 
 
+def _reset_connection() -> None:
+    """Drop the thread-local connection so the next query reconnects cleanly."""
+    conn = getattr(_THREAD, "conn", None)
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    _THREAD.conn = None
+
+
+def _get_connection():
+    """Reuse one connection per worker thread instead of connecting per query."""
+    conn = getattr(_THREAD, "conn", None)
+    if conn is not None and not getattr(conn, "closed", False):
+        return conn
+    conn = _psycopg.connect(DATABASE_URL)
+    _THREAD.conn = conn
+    return conn
+
+
 def _db_exec(query: str, params: tuple = (), fetch: str | None = None):
     if not _use_db or _psycopg is None:
         raise RuntimeError("database not configured")
-    conn = _psycopg.connect(DATABASE_URL)
+    conn = _get_connection()
     try:
         with conn:
             with conn.cursor() as cur:
@@ -115,8 +139,9 @@ def _db_exec(query: str, params: tuple = (), fetch: str | None = None):
                 if fetch == "all":
                     return cur.fetchall()
                 return None
-    finally:
-        conn.close()
+    except Exception:
+        _reset_connection()
+        raise
 
 
 def init_schema() -> None:

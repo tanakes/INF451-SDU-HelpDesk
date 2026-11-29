@@ -13,6 +13,19 @@ class FakeKBDoc:
         self.title = title
 
 
+@pytest.fixture(autouse=True)
+def reset_runtime_caches():
+    """Keep process-level caches from leaking between isolated tests."""
+    import db
+    import main
+
+    main._clear_timezone_cache()
+    db._reset_connection()
+    yield
+    db._reset_connection()
+    main._clear_timezone_cache()
+
+
 @pytest.fixture
 def campus_kb_docs():
     """KB docs that include the campus map document."""
