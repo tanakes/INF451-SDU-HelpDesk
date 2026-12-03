@@ -55,7 +55,7 @@
       "title": "Petition / Request Forms (change of major, transcript request, etc.)",
       "category": "transcripts",
       "dispatch_mode": "unavailable",
-      "reason": "No official downloadable PDF petition forms are published on the public SDU website. US-04's goal of providing 'official PDF guides (petition forms)' cannot be fulfilled for this resource without either (a) the project team sourcing the actual form files, or (b) portal-authenticated access out of scope for Sprint 2. The bot must state this is not available and refer students to the SSC in Block B, per SOUL.md's safe-failure rule."
+      "reason": "The university does not publish a downloadable petition form. Students collect the form at the Student Service Center in Block B."
     },
     {
       "id": "campus_wifi_info",
