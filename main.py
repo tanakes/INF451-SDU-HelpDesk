@@ -784,23 +784,19 @@ def _send_message(chat_id: str | int, text: str) -> dict:
         return {"success": False, "error": str(exc)}
 
 
-def _file_url(file_path: str) -> str:
-    rel = os.path.relpath(file_path, BASE_DIR).replace(os.sep, "/")
-    return f"https://raw.githubusercontent.com/tanakes/INF451-SDU-HelpDesk/main/{rel}"
-
-
 def _send_document(chat_id: str | int, file_path: str) -> dict:
     if not BOT_TOKEN:
         return {"success": False, "error": "BOT_TOKEN not configured"}
     if not os.path.exists(file_path):
         return {"success": False, "error": f"File not found: {file_path}"}
     try:
-        url = _file_url(file_path)
-        resp = httpx.post(
-            TELEGRAM_API.format(token=BOT_TOKEN, method="sendDocument"),
-            json={"chat_id": chat_id, "document": url},
-            timeout=60,
-        )
+        with open(file_path, "rb") as fh:
+            resp = httpx.post(
+                TELEGRAM_API.format(token=BOT_TOKEN, method="sendDocument"),
+                data={"chat_id": str(chat_id)},
+                files={"document": (os.path.basename(file_path), fh)},
+                timeout=120,
+            )
         resp.raise_for_status()
         result = resp.json()
         if result.get("ok"):
@@ -818,12 +814,13 @@ def _send_photo(chat_id: str | int, file_path: str) -> dict:
     if not os.path.exists(file_path):
         return {"success": False, "error": f"File not found: {file_path}"}
     try:
-        url = _file_url(file_path)
-        resp = httpx.post(
-            TELEGRAM_API.format(token=BOT_TOKEN, method="sendPhoto"),
-            json={"chat_id": chat_id, "photo": url},
-            timeout=60,
-        )
+        with open(file_path, "rb") as fh:
+            resp = httpx.post(
+                TELEGRAM_API.format(token=BOT_TOKEN, method="sendPhoto"),
+                data={"chat_id": str(chat_id)},
+                files={"photo": (os.path.basename(file_path), fh)},
+                timeout=120,
+            )
         resp.raise_for_status()
         result = resp.json()
         if result.get("ok"):
