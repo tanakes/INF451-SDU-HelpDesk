@@ -1803,7 +1803,7 @@ def _process_webhook(data: dict) -> Response:
                 ordered = sorted(
                     items,
                     key=lambda d: (
-                        d.get("start_date_utc") or d.get("due_date_utc") or "",
+                        d.get("due_date_utc") or "",
                         int(d.get("id") or 0),
                     ),
                 )
@@ -1881,7 +1881,7 @@ def _process_webhook(data: dict) -> Response:
                 ordered = sorted(
                     items,
                     key=lambda d: (
-                        d.get("start_date_utc") or d.get("due_date_utc") or "",
+                        d.get("due_date_utc") or "",
                         int(d.get("id") or 0),
                     ),
                 )
