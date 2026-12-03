@@ -1800,7 +1800,13 @@ def _process_webhook(data: dict) -> Response:
             if not items:
                 reply = "📅 No upcoming deadlines scheduled."
             else:
-                ordered = sorted(items, key=lambda d: int(d.get("id") or 0))
+                ordered = sorted(
+                    items,
+                    key=lambda d: (
+                        d.get("start_date_utc") or d.get("due_date_utc") or "",
+                        int(d.get("id") or 0),
+                    ),
+                )
                 shown, page, pages = _page_slice(ordered, _requested_page(text))
                 now_dt = datetime.now(timezone.utc)
                 header = (
@@ -1872,7 +1878,13 @@ def _process_webhook(data: dict) -> Response:
                 reply = "📅 No upcoming academic deadlines right now."
             else:
                 now_dt = datetime.now(timezone.utc)
-                ordered = sorted(items, key=lambda d: int(d.get("id") or 0))
+                ordered = sorted(
+                    items,
+                    key=lambda d: (
+                        d.get("start_date_utc") or d.get("due_date_utc") or "",
+                        int(d.get("id") or 0),
+                    ),
+                )
                 shown, page, pages = _page_slice(ordered, _requested_page(text))
                 header = (
                     f"📅 Upcoming Academic Deadlines · {len(shown)} of {len(items)}\n"
