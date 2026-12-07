@@ -77,7 +77,7 @@ async def test_answer_retries_and_accepts_repaired_kazakh(monkeypatch):
     monkeypatch.setattr(llm, "_complete", fake_complete)
     monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [])
 
-    reply = await llm.answer("сәлем", "test-key")
+    reply = await llm.answer("Транскрипт қалай аламын?", "test-key")
     assert len(calls) == 2
     assert "мамандығында" in reply
     assert not llm.kazakh_issues(reply)
@@ -91,7 +91,7 @@ async def test_answer_falls_back_when_repair_fails(monkeypatch):
     monkeypatch.setattr(llm, "_complete", fake_complete)
     monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [FakeDoc()])
 
-    reply = await llm.answer("сәлем", "test-key")
+    reply = await llm.answer("Транскрипт қалай аламын?", "test-key")
     assert "Student Support Center" in reply
     assert llm.kazakh_issues(reply) == []
 
@@ -119,7 +119,7 @@ async def test_empty_reply_is_retried(monkeypatch):
     monkeypatch.setattr(llm, "_complete", fake_complete)
     monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [])
 
-    reply = await llm.answer("сәлем", "test-key")
+    reply = await llm.answer("Транскрипт қалай аламын?", "test-key")
     assert len(calls) == 2
     assert "мамандығында" in reply
 
@@ -132,7 +132,7 @@ async def test_empty_reply_twice_gives_kazakh_fallback(monkeypatch):
     monkeypatch.setattr(llm, "_complete", fake_complete)
     monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [])
 
-    reply = await llm.answer("сәлем", "test-key")
+    reply = await llm.answer("Транскрипт қалай аламын?", "test-key")
     assert "Student Support Center" in reply
     assert llm.kazakh_issues(reply) == []
 
@@ -144,6 +144,38 @@ def test_english_question_with_kazakh_reply_is_flagged():
 
 def test_english_reply_passes_english_check():
     assert llm.language_issues("en", "Go to the Registrar Office with your student ID.") == []
+
+
+def test_greeting_is_detected():
+    assert llm.is_kazakh_greeting("сәлем")
+    assert llm.is_kazakh_greeting("Сәлем!")
+    assert llm.is_kazakh_greeting("сәлеметсіз бе")
+    assert not llm.is_kazakh_greeting("сәлем, транскрипт қалай аламын")
+
+
+def test_greeting_template_is_clean_kazakh():
+    text = llm.kazakh_greeting({"major": "Computer Science", "year": 2})
+    assert "2 курста оқисыз" in text
+    assert llm.kazakh_issues(text) == []
+
+
+def test_normalize_fixes_known_slips():
+    assert llm.kazakh_normalize("2 курсты оқитынасыз") == "2 курста оқисыз"
+    assert llm.kazakh_normalize("Сіз CS мәжорында 3 сыныпта") == "Сіз CS мамандығында 3 курста"
+
+
+@pytest.mark.asyncio
+async def test_greeting_skips_the_model(monkeypatch):
+    async def boom(*args, **kwargs):
+        raise AssertionError("model must not be called for a greeting")
+
+    monkeypatch.setattr(llm, "_complete", boom)
+    monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [])
+
+    reply = await llm.answer("сәлем", "test-key")
+    assert reply.startswith("Сәлеметсіз бе!")
+    assert llm.kazakh_issues(reply) == []
+
 
 
 @pytest.mark.asyncio

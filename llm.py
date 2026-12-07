@@ -103,6 +103,59 @@ def detect_language(text: str) -> str:
     return "en"
 
 
+KAZAKH_GREETINGS = (
+    "сәлем",
+    "салем",
+    "сәлеметсіз бе",
+    "салеметсиз бе",
+    "сәлеметсіздер ме",
+    "саламатсыз ба",
+    "қайырлы күн",
+    "қайырлы таң",
+    "қайырлы кеш",
+)
+
+
+def is_kazakh_greeting(text: str) -> bool:
+    clean = re.sub(r"[^\w\sәғқңөұүһіӘҒҚҢӨҰҮҺІ]", "", (text or "").lower()).strip()
+    if clean in KAZAKH_GREETINGS:
+        return True
+    first = clean.split()[0] if clean.split() else ""
+    return first in ("сәлем", "салем") and len(clean) <= 25
+
+
+def kazakh_greeting(profile: dict | None = None) -> str:
+    lines = ["Сәлеметсіз бе! 👋"]
+    if profile and profile.get("major"):
+        major = profile.get("major")
+        year = profile.get("year")
+        if year:
+            lines.append(f"Сіз {major} мамандығында, {year} курста оқисыз.")
+        else:
+            lines.append(f"Сіз {major} мамандығында оқисыз.")
+    lines.append(
+        "Мен SDU University Help Desk ботымын. Оқу ақысы, пән қосу немесе тастау, "
+        "жатақхана, транскрипт және басқа да қызметтер бойынша сұрағыңызды жазыңыз."
+    )
+    lines.append("Куратор керек болса, /advisor деп жазыңыз.")
+    return "\n\n".join(lines)
+
+
+def kazakh_normalize(text: str) -> str:
+    """Fix the grammar slips this small model repeats in Kazakh."""
+    if not text:
+        return text
+    fixed = text
+    fixed = re.sub(r"(\d+)\s*курсты\s+оқитынасыз", r"\1 курста оқисыз", fixed)
+    fixed = re.sub(r"(\d+)\s*курста\s+оқитынасыз", r"\1 курста оқисыз", fixed)
+    fixed = re.sub(r"(\d+)\s*курсты\s+оқисыз", r"\1 курста оқисыз", fixed)
+    fixed = re.sub(r"мәжорыңыз", "мамандығыңыз", fixed)
+    fixed = re.sub(r"мәжорында", "мамандығында", fixed)
+    fixed = re.sub(r"мәжор", "мамандық", fixed)
+    fixed = re.sub(r"(\d+)\s*сыныпта", r"\1 курста", fixed)
+    return fixed
+
+
 def kazakh_issues(text: str) -> list[str]:
     """Return the concrete problems that make a Kazakh reply unusable."""
     if not text:
@@ -139,6 +192,8 @@ def kazakh_issues(text: str) -> list[str]:
         problems.append("«мәжор» instead of «мамандық»")
     if re.search(r"\d+\s*сынып", low):
         problems.append("«сынып» instead of «курс» for the university year")
+    if re.search(r"\d+\s*курсты\s+оқитынасыз", low):
+        problems.append("wrong grammar: «N курсты оқитынасыз», write «N курста оқисыз»")
 
     return problems
 
@@ -437,6 +492,10 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
     profile_context = build_profile_context(profile)
     lang = detect_language(student_message)
 
+    # A greeting has a fixed, correct Kazakh wording; no model needed.
+    if lang == "kk" and is_kazakh_greeting(student_message):
+        return kazakh_greeting(profile)
+
     system_prompt = SYSTEM_PROMPT + (KAZAKH_PROMPT if lang == "kk" else "")
     messages = [
         {"role": "system", "content": system_prompt},
@@ -461,6 +520,9 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
             print(f"LLM_EMPTY_REPLY lang={lang}")
             return fallback_for(lang, docs, profile)
 
+        if lang == "kk":
+            text = kazakh_normalize(text)
+
         issues = language_issues(lang, text)
         if issues:
             repair_messages = messages + [
@@ -469,6 +531,8 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
             ]
             repair_payload = dict(payload, messages=repair_messages, temperature=0.2)
             repaired = await _complete(api_key, repair_payload)
+            if repaired and lang == "kk":
+                repaired = kazakh_normalize(repaired)
             if repaired and not language_issues(lang, repaired):
                 text = repaired
             else:
