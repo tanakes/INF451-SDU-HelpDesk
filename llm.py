@@ -209,10 +209,14 @@ def kazakh_fallback(docs, profile: dict | None = None) -> str:
         else:
             lines.append(f"Сіз {major} мамандығында оқисыз.")
     if docs:
+        doc = docs[0]
         lines.append(
             "Бұл сұрақтың нақты жауабы ресми дереккөзде бар: "
-            f"{_display_source(docs[0])}"
+            f"{_display_source(doc)}"
         )
+        excerpt = " ".join((doc.body or "").split())[:350]
+        if excerpt:
+            lines.append(f"Үзінді (ресми құжаттан): {excerpt}")
     lines.append(
         "Толық ақпаратты Student Support Center (SSC, Block B) береді. "
         "Сондай-ақ /advisor деп жазып, сұрағыңызды кураторға жібере аласыз."
@@ -549,7 +553,7 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
                 if retried and not language_issues(lang, retried):
                     text = retried
                 else:
-                    print(f"LLM_LANGUAGE_FALLBACK lang={lang} issues={issues}")
+                    print(f"LLM_LANGUAGE_FALLBACK lang={lang} issues={issues} text={text[:200]!r}")
                     text = fallback_for(lang, docs, profile)
         # Normalize source placement: move "Source:" lines/blocks to the end.
         lines = [ln.rstrip() for ln in text.strip().splitlines()]
