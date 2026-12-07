@@ -170,6 +170,71 @@ def kazakh_fallback(docs, profile: dict | None = None) -> str:
     return "\n\n".join(lines)
 
 
+def english_fallback(docs) -> str:
+    lines = [
+        "Sorry, I could not prepare a reliable answer to that question.",
+        "The Student Support Center (SSC) in Block B can help, or type /advisor to reach an advisor.",
+    ]
+    if docs:
+        lines.append(f"Official source: {_display_source(docs[0])}")
+    return "\n\n".join(lines)
+
+
+def russian_fallback(docs) -> str:
+    lines = [
+        "Извините, не удалось подготовить надёжный ответ на этот вопрос.",
+        "Обратитесь в Student Support Center (SSC) в Block B или напишите /advisor, чтобы связаться с куратором.",
+    ]
+    if docs:
+        lines.append(f"Официальный источник: {_display_source(docs[0])}")
+    return "\n\n".join(lines)
+
+
+def fallback_for(lang: str, docs, profile: dict | None = None) -> str:
+    if lang == "kk":
+        return kazakh_fallback(docs, profile)
+    if lang == "ru":
+        return russian_fallback(docs)
+    return english_fallback(docs)
+
+
+def language_issues(lang: str, text: str) -> list[str]:
+    """Problems that make the reply unusable in the language of the question."""
+    if lang == "kk":
+        return kazakh_issues(text)
+    if not text:
+        return ["empty reply"]
+    cyrillic = len(re.findall(r"[А-Яа-яӘәҒғҚқҢңӨөҰұҮүҺһІіЁё]", text))
+    latin = len(re.findall(r"[A-Za-z]", text))
+    if lang == "en" and cyrillic > latin:
+        return ["the reply is not in English"]
+    if lang == "ru" and cyrillic == 0:
+        return ["the reply is not in Russian"]
+    return []
+
+
+def _repair_instruction(lang: str, issues: list[str]) -> str:
+    joined = "; ".join(issues)
+    if lang == "kk":
+        return (
+            "Бұл жауапта қазақ тіліндегі қателер бар: "
+            + joined
+            + ".\n\nБүкіл жауапты тек дұрыс қазақ тілінде (кирилл әрпімен) қайта жаз. "
+            "Орыс, ағылшын және түрік сөздерін қолданба. Латын әрпін тек SDU, SSC, "
+            "Telegram, PDF, /advisor сияқты атауларда ғана қалдыр. Фактілер мен "
+            "дереккөзді өзгертпе."
+        )
+    if lang == "ru":
+        return (
+            f"The previous reply has these problems: {joined}. Rewrite the whole reply "
+            "in Russian only. Keep the facts and the source line unchanged."
+        )
+    return (
+        f"The previous reply has these problems: {joined}. Rewrite the whole reply "
+        "in English only. Keep the facts and the source line unchanged."
+    )
+
+
 def _display_source(doc) -> str:
     src = (getattr(doc, "source_url", None) or "").strip()
     if src:
@@ -388,32 +453,27 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
     try:
         text = await _complete(api_key, payload)
         if not text:
-            return "I could not generate a reply. Please try again."
+            # Small models sometimes answer with reasoning only; ask once more.
+            retry_payload = {k: v for k, v in payload.items() if k != "reasoning"}
+            retry_payload["temperature"] = 0.4
+            text = await _complete(api_key, retry_payload)
+        if not text:
+            print(f"LLM_EMPTY_REPLY lang={lang}")
+            return fallback_for(lang, docs, profile)
 
-        # Kazakh guard: one repair pass, then a hand-written Kazakh fallback.
-        if lang == "kk":
-            issues = kazakh_issues(text)
-            if issues:
-                repair_messages = messages + [
-                    {"role": "assistant", "content": text},
-                    {
-                        "role": "user",
-                        "content": (
-                            "Бұл жауапта қазақ тіліндегі қателер бар: "
-                            + "; ".join(issues)
-                            + ".\n\nБүкіл жауапты тек дұрыс қазақ тілінде (кирилл әрпімен) "
-                            "қайта жаз. Орыс, ағылшын және түрік сөздерін қолданба. "
-                            "Латын әрпін тек SDU, SSC, Telegram, PDF, /advisor сияқты "
-                            "атауларда ғана қалдыр. Фактілер мен дереккөзді өзгертпе."
-                        ),
-                    },
-                ]
-                repair_payload = dict(payload, messages=repair_messages, temperature=0.2)
-                repaired = await _complete(api_key, repair_payload)
-                if repaired and not kazakh_issues(repaired):
-                    text = repaired
-                else:
-                    text = kazakh_fallback(docs, profile)
+        issues = language_issues(lang, text)
+        if issues:
+            repair_messages = messages + [
+                {"role": "assistant", "content": text},
+                {"role": "user", "content": _repair_instruction(lang, issues)},
+            ]
+            repair_payload = dict(payload, messages=repair_messages, temperature=0.2)
+            repaired = await _complete(api_key, repair_payload)
+            if repaired and not language_issues(lang, repaired):
+                text = repaired
+            else:
+                print(f"LLM_LANGUAGE_FALLBACK lang={lang} issues={issues}")
+                text = fallback_for(lang, docs, profile)
         # Normalize source placement: move "Source:" lines/blocks to the end.
         lines = [ln.rstrip() for ln in text.strip().splitlines()]
         source_lines = []

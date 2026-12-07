@@ -106,3 +106,60 @@ async def test_russian_reply_is_not_guarded(monkeypatch):
 
     reply = await llm.answer("Здравствуйте, как получить транскрипт?", "test-key")
     assert "Registrar" in reply
+
+
+@pytest.mark.asyncio
+async def test_empty_reply_is_retried(monkeypatch):
+    calls = []
+
+    async def fake_complete(api_key, payload):
+        calls.append(1)
+        return "" if len(calls) == 1 else GOOD_REPLY
+
+    monkeypatch.setattr(llm, "_complete", fake_complete)
+    monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [])
+
+    reply = await llm.answer("сәлем", "test-key")
+    assert len(calls) == 2
+    assert "мамандығында" in reply
+
+
+@pytest.mark.asyncio
+async def test_empty_reply_twice_gives_kazakh_fallback(monkeypatch):
+    async def fake_complete(api_key, payload):
+        return ""
+
+    monkeypatch.setattr(llm, "_complete", fake_complete)
+    monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [])
+
+    reply = await llm.answer("сәлем", "test-key")
+    assert "Student Support Center" in reply
+    assert llm.kazakh_issues(reply) == []
+
+
+def test_english_question_with_kazakh_reply_is_flagged():
+    issues = llm.language_issues("en", "Сәлеметсіз бе! Транскрипт алу үшін SSC-ке барыңыз.")
+    assert issues
+
+
+def test_english_reply_passes_english_check():
+    assert llm.language_issues("en", "Go to the Registrar Office with your student ID.") == []
+
+
+@pytest.mark.asyncio
+async def test_english_question_gets_english_repair(monkeypatch):
+    calls = []
+
+    async def fake_complete(api_key, payload):
+        calls.append(payload)
+        if len(calls) == 1:
+            return "Сәлеметсіз бе! Транскрипт алу үшін SSC-ке барыңыз."
+        return "Go to the Registrar Office with your student ID."
+
+    monkeypatch.setattr(llm, "_complete", fake_complete)
+    monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [])
+
+    reply = await llm.answer("How do I get a transcript?", "test-key")
+    assert reply.startswith("Go to the Registrar")
+    assert len(calls) == 2
+
