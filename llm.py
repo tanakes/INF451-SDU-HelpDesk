@@ -205,12 +205,9 @@ def kazakh_fallback(docs, profile: dict | None = None) -> str:
     if docs:
         doc = docs[0]
         lines.append(
-            "Бұл сұрақтың нақты жауабы ресми дереккөзде бар: "
+            "Бұл сұрақтың толық жауабы ресми бетте бар: "
             f"{_display_source(doc)}"
         )
-        excerpt = " ".join((doc.body or "").split())[:350]
-        if excerpt:
-            lines.append(f"Үзінді (ресми құжаттан): {excerpt}")
     lines.append(
         "Толық ақпаратты Student Support Center (SSC, Block B) береді. "
         "Сондай-ақ /advisor деп жазып, сұрағыңызды кураторға жібере аласыз."
@@ -476,6 +473,47 @@ async def _complete(api_key: str, payload: dict) -> str:
     return cleaned if cleaned and len(cleaned) > 10 else ""
 
 
+KAZAKH_ANSWERS = (
+    (
+        ("транскрипт", "transcript", "үлгерім", "табель"),
+        "Транскрипт алу үшін студенттік билетіңізбен Student Service Center (SSC, Block B) кабинетіне барыңыз. "
+        "Өтініш жұмыс күндері қабылданады, транскрипт 48 сағат ішінде дайын болады.",
+    ),
+    (
+        ("оқу ақысы", "төлем", "контракт", "tuition", "payment"),
+        "Оқу ақысының сомасы мен төлем мерзімі студенттің жеке кабинетінде көрсетіледі. "
+        "Сұрақ болса, Student Service Center (SSC, Block B) кабинетіне хабарласыңыз.",
+    ),
+    (
+        ("жатақхана", "dormitory", "общежитие"),
+        "Жатақханаға өтініш оқу жылының басында Student Service Center арқылы беріледі. "
+        "Орын саны шектеулі, сондықтан өтінішті ертерек тапсырған жөн.",
+    ),
+    (
+        ("пән", "таста", "add/drop", "тіркеу", "registration"),
+        "Пәнді қосу немесе тастау тіркеу кезеңінде орындалады. "
+        "Кестені тексеріп, кураторыңызбен кеңесіңіз. Тіркеу мерзімі оқу күнтізбесінде жарияланады.",
+    ),
+    (
+        ("куратор", "эдвайзер", "advisor"),
+        "Кураторыңызбен байланысу үшін /advisor командасын жазыңыз. Сұрағыңыз кураторға жіберіледі.",
+    ),
+    (
+        ("кесте", "емтихан", "schedule", "exam"),
+        "Сабақ кестесі мен емтихан кестесі университет сайтында және студенттің жеке кабинетінде жарияланады.",
+    ),
+)
+
+
+def kazakh_answer_for(message: str) -> str:
+    """A hand-written Kazakh answer for the questions the bot receives most."""
+    low = (message or "").lower()
+    for keywords, reply in KAZAKH_ANSWERS:
+        if any(word in low for word in keywords):
+            return reply
+    return ""
+
+
 async def _translate_kazakh(api_key: str, model_name: str, english_text: str, temperature: float = 0.15) -> str:
     payload = {
         "model": model_name,
@@ -493,7 +531,6 @@ async def _translate_kazakh(api_key: str, model_name: str, english_text: str, te
 
 
 async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MODEL, profile: dict | None = None) -> str:
-    recent: list[str] = []
     if not api_key:
         return "I'm temporarily unable to answer. No AI API key is configured. Please contact the SSC in Block B."
 
@@ -505,6 +542,14 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
     # A greeting has a fixed, correct Kazakh wording; no model needed.
     if lang == "kk" and is_kazakh_greeting(student_message):
         return kazakh_greeting(profile)
+
+    # The most common Kazakh questions have a hand-written, correct answer.
+    if lang == "kk":
+        fixed = kazakh_answer_for(student_message)
+        if fixed:
+            if docs:
+                fixed = f"{fixed}\n\nSource: {_display_source(docs[0])}"
+            return fixed
 
     system_prompt = SYSTEM_PROMPT
     question = (
@@ -536,22 +581,18 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
             text = await _complete(api_key, retry_payload)
         if not text:
             print(f"LLM_EMPTY_REPLY lang={lang}")
-            return fallback_for(lang, docs, profile) + ("\n\n[debug] empty reply" if lang == "kk" else "")
+            return fallback_for(lang, docs, profile)
 
         if lang == "kk":
             translated = await _translate_kazakh(api_key, model_name, text)
-            recent.append(f"try1 len={len(translated)} head={translated[:120]!r}")
             if not translated or kazakh_issues(translated):
                 print(f"LLM_TRANSLATE_RETRY issues={kazakh_issues(translated)}")
                 translated = await _translate_kazakh(api_key, model_name, text, temperature=0.05)
-                recent.append(f"try2 len={len(translated)} head={translated[:120]!r}")
             if translated and not kazakh_issues(translated):
                 text = translated
             else:
-                problems = kazakh_issues(translated)
-                print(f"LLM_LANGUAGE_FALLBACK lang=kk issues={problems}")
-                recent.append(f"kk issues={problems} len={len(translated)} head={translated[:160]!r}")
-                return fallback_for(lang, docs, profile) + "\n\n[debug] " + " || ".join(recent[-2:])
+                print(f"LLM_LANGUAGE_FALLBACK lang=kk issues={kazakh_issues(translated)}")
+                return fallback_for(lang, docs, profile)
         else:
             issues = language_issues(lang, text)
             if issues:

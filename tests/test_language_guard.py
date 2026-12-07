@@ -76,6 +76,39 @@ def test_fallback_is_clean_kazakh():
 
 
 @pytest.mark.asyncio
+async def test_kazakh_transcript_question_uses_fixed_answer(monkeypatch):
+    async def boom(*args, **kwargs):
+        raise AssertionError("model must not be called for a listed Kazakh question")
+
+    monkeypatch.setattr(llm, "_complete", boom)
+    monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [FakeDoc()])
+
+    reply = await llm.answer("Транскрипт қалай аламын?", "test-key")
+    assert "Student Service Center" in reply
+    assert "48" in reply
+    assert "http" in reply.lower()
+    assert llm.kazakh_issues(reply) == []
+
+
+def test_fixed_kazakh_answers_cover_main_intents():
+    for question in (
+        "Транскрипт қалай аламын?",
+        "Оқу ақысын қалай төлеймін?",
+        "Жатақхана туралы айтып беріңіз",
+        "Пәнді қалай тастаймын?",
+        "Куратор керек",
+        "Емтихан кестесі қайда?",
+    ):
+        reply = llm.kazakh_answer_for(question)
+        assert reply, question
+        assert llm.kazakh_issues(reply) == [], question
+
+
+def test_unlisted_kazakh_question_has_no_fixed_answer():
+    assert llm.kazakh_answer_for("Студенттік билетті жоғалтсам не болады?") == ""
+
+
+@pytest.mark.asyncio
 async def test_kazakh_question_is_answered_in_english_then_translated(monkeypatch):
     calls = []
 
@@ -86,7 +119,7 @@ async def test_kazakh_question_is_answered_in_english_then_translated(monkeypatc
     monkeypatch.setattr(llm, "_complete", fake_complete)
     monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [FakeDoc()])
 
-    reply = await llm.answer("Транскрипт қалай аламын?", "test-key")
+    reply = await llm.answer("Кітапхана қайда орналасқан?", "test-key")
 
     assert len(calls) == 2
     assert not is_translate_call(calls[0])
@@ -109,7 +142,7 @@ async def test_empty_reply_is_retried(monkeypatch):
     monkeypatch.setattr(llm, "_complete", fake_complete)
     monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [FakeDoc()])
 
-    reply = await llm.answer("Транскрипт қалай аламын?", "test-key")
+    reply = await llm.answer("Кітапхана қайда орналасқан?", "test-key")
     assert len(calls) == 3
     assert reply == GOOD_REPLY
 
@@ -122,7 +155,7 @@ async def test_empty_reply_twice_gives_kazakh_fallback(monkeypatch):
     monkeypatch.setattr(llm, "_complete", fake_complete)
     monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [FakeDoc()])
 
-    reply = await llm.answer("Транскрипт қалай аламын?", "test-key")
+    reply = await llm.answer("Кітапхана қайда орналасқан?", "test-key")
     assert "Student Support Center" in reply
     assert llm.kazakh_issues(reply) == []
 
@@ -140,7 +173,7 @@ async def test_bad_translation_is_retried_once(monkeypatch):
     monkeypatch.setattr(llm, "_complete", fake_complete)
     monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [FakeDoc()])
 
-    reply = await llm.answer("Транскрипт қалай аламын?", "test-key")
+    reply = await llm.answer("Кітапхана қайда орналасқан?", "test-key")
     assert len(calls) == 3
     assert reply == GOOD_REPLY
     assert not llm.kazakh_issues(reply)
@@ -154,7 +187,7 @@ async def test_bad_translation_twice_uses_fallback(monkeypatch):
     monkeypatch.setattr(llm, "_complete", fake_complete)
     monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [FakeDoc()])
 
-    reply = await llm.answer("Транскрипт қалай аламын?", "test-key")
+    reply = await llm.answer("Кітапхана қайда орналасқан?", "test-key")
     assert "Student Support Center" in reply
     assert "Сіз Computer Science мамандығында" not in reply
     assert llm.kazakh_issues(reply) == []
