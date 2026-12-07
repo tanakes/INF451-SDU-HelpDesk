@@ -208,18 +208,13 @@ def kazakh_fallback(docs, profile: dict | None = None) -> str:
             lines.append(f"Сіз {major} мамандығында, {year} курста оқисыз.")
         else:
             lines.append(f"Сіз {major} мамандығында оқисыз.")
-    lines.append(
-        "Бұл сұрақ бойынша дайын жауапты қазақ тілінде нақты құрастыра алмадым. "
-        "Кешіріңіз."
-    )
     if docs:
-        doc = docs[0]
-        excerpt = " ".join((doc.body or "").split())[:400]
-        lines.append(f"Ресми дереккөз: {_display_source(doc)}")
-        if excerpt:
-            lines.append(excerpt)
+        lines.append(
+            "Бұл сұрақтың нақты жауабы ресми дереккөзде бар: "
+            f"{_display_source(docs[0])}"
+        )
     lines.append(
-        "Нақты ақпаратты Student Support Center (SSC, Block B) береді. "
+        "Толық ақпаратты Student Support Center (SSC, Block B) береді. "
         "Сондай-ақ /advisor деп жазып, сұрағыңызды кураторға жібере аласыз."
     )
     return "\n\n".join(lines)
@@ -536,8 +531,26 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
             if repaired and not language_issues(lang, repaired):
                 text = repaired
             else:
-                print(f"LLM_LANGUAGE_FALLBACK lang={lang} issues={issues}")
-                text = fallback_for(lang, docs, profile)
+                # Second repair: shorter answer, lower temperature.
+                short_messages = repair_messages[:2] + [
+                    {
+                        "role": "user",
+                        "content": (
+                            _repair_instruction(lang, issues)
+                            + " Write at most four short sentences. "
+                            "Use simple words only."
+                        ),
+                    }
+                ]
+                short_payload = dict(payload, messages=short_messages, temperature=0.15, max_tokens=600)
+                retried = await _complete(api_key, short_payload)
+                if retried and lang == "kk":
+                    retried = kazakh_normalize(retried)
+                if retried and not language_issues(lang, retried):
+                    text = retried
+                else:
+                    print(f"LLM_LANGUAGE_FALLBACK lang={lang} issues={issues}")
+                    text = fallback_for(lang, docs, profile)
         # Normalize source placement: move "Source:" lines/blocks to the end.
         lines = [ln.rstrip() for ln in text.strip().splitlines()]
         source_lines = []
