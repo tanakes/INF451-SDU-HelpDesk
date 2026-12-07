@@ -39,6 +39,136 @@ Dispatch marker: if you need to send an official file/image, place [send:path/to
 Do not output internal monologue, planning, or status updates. Output only the final user-facing reply.
 """
 
+KAZAKH_PROMPT = """
+
+KAZAKH MODE (the student wrote in Kazakh, so the whole reply must be Kazakh):
+
+1. Write only in Kazakh Cyrillic. Every sentence, heading and bullet is Kazakh. No Russian sentences, no English sentences, no Turkish words.
+2. Never use Turkish letters: ı, ş, ğ, ç, ö, ü (and their capitals). Kazakh has ө and ү, not ö and ü.
+3. Never put Latin letters inside a Kazakh word. The forms are "сұрақтарыңыз", "жауап", "көмектесу" — not "sorularыңыз", not "Sorular". Latin is allowed only in whole words that are names or commands: SDU, SSC, Block B, Telegram, PDF, /advisor, /profile.
+4. Use university terms correctly: мамандық (major), курс (year of study), оқу ақысы (tuition), жатақхана (dormitory), транскрипт, пән қосу/тастау (add/drop), куратор немесе эдвайзер (advisor), өтініш (ticket), кесте (schedule), емтихан (exam), кредит.
+5. Never use "мәжор" for major and never use "сынып" for the university year. A third-year student is "3 курс", not "3 сынып".
+6. Greeting style: "Сәлеметсіз бе! 👋" for a greeting, and answer the question in the same message. Do not thank the student for asking.
+7. Keep the facts and the source line as they are. The source name stays in its original spelling.
+
+Example of the required style:
+Student: Сәлем
+Reply: Сәлеметсіз бе! 👋 Мен SDU University Help Desk ботымын. Оқу ақысы, пән қосу немесе тастау, жатақхана, транскрипт және басқа да қызметтер бойынша сұрағыңызды жазыңыз.
+"""
+
+KAZAKH_LETTERS = set("әғқңөұүһіӘҒҚҢӨҰҮҺІ")
+TURKISH_LETTERS = set("ışğçöüŞİĞÇÖÜ")
+TURKISH_WORDS = (
+    "sorular",
+    "sorunuz",
+    "cevap",
+    "merhaba",
+    "teşekkür",
+    "lütfen",
+    "değil",
+    "olarak",
+    "kullanıcı",
+    "yardımcı",
+    "nasılsınız",
+)
+RUSSIAN_WORDS = (
+    "здравствуйте",
+    "спасибо",
+    "пожалуйста",
+    "можно",
+    "нужно",
+    "это",
+    "что",
+    "если",
+    "также",
+    "почему",
+    "который",
+)
+WORD_RE = re.compile(r"[A-Za-zА-Яа-яӘәҒғҚқҢңӨөҰұҮүҺһІіЁё]+")
+
+
+def detect_language(text: str) -> str:
+    """Return kk, ru or en from the student message itself."""
+    if not text:
+        return "en"
+    low = text.lower()
+    if re.search(r"[әғқңөұүһі]", low):
+        return "kk"
+    if any(word in low for word in ("сәлем", "рахмет", "қалай", "қандай", "керек", "сұрақ", "өтінемін")):
+        return "kk"
+    if re.search(r"[эёъ]", low):
+        return "ru"
+    if any(word in low for word in ("здравствуйте", "спасибо", "пожалуйста", "можно", "нужно", "почему", "сколько")):
+        return "ru"
+    return "en"
+
+
+def kazakh_issues(text: str) -> list[str]:
+    """Return the concrete problems that make a Kazakh reply unusable."""
+    if not text:
+        return ["empty reply"]
+    problems: list[str] = []
+
+    bad_letters = sorted({ch for ch in text if ch in TURKISH_LETTERS})
+    if bad_letters:
+        problems.append("Turkish letters: " + " ".join(bad_letters))
+
+    for token in WORD_RE.findall(text):
+        if "-" in token:
+            continue
+        has_latin = re.search(r"[A-Za-z]", token) is not None
+        has_cyrillic = re.search(r"[А-Яа-яӘәҒғҚқҢңӨөҰұҮүҺһІіЁё]", token) is not None
+        if has_latin and has_cyrillic:
+            problems.append(f"mixed Latin and Cyrillic in one word: {token}")
+            if len(problems) > 5:
+                break
+
+    low = text.lower()
+    turkish_hits = [w for w in TURKISH_WORDS if w in low]
+    if turkish_hits:
+        problems.append("Turkish words: " + ", ".join(turkish_hits))
+
+    russian_hits = [w for w in RUSSIAN_WORDS if w in low]
+    if len(russian_hits) >= 2:
+        problems.append("Russian words: " + ", ".join(russian_hits))
+
+    if len(text) > 150 and not any(ch in KAZAKH_LETTERS for ch in text):
+        problems.append("no Kazakh letters in the reply")
+
+    if re.search(r"мәжор", low):
+        problems.append("«мәжор» instead of «мамандық»")
+    if re.search(r"\d+\s*сынып", low):
+        problems.append("«сынып» instead of «курс» for the university year")
+
+    return problems
+
+
+def kazakh_fallback(docs, profile: dict | None = None) -> str:
+    """A short, correct Kazakh reply used when the model cannot write Kazakh."""
+    lines = ["Сәлеметсіз бе! 👋"]
+    if profile and profile.get("major"):
+        major = profile.get("major")
+        year = profile.get("year")
+        if year:
+            lines.append(f"Сіз {major} мамандығында, {year} курста оқисыз.")
+        else:
+            lines.append(f"Сіз {major} мамандығында оқисыз.")
+    lines.append(
+        "Бұл сұрақ бойынша дайын жауапты қазақ тілінде нақты құрастыра алмадым. "
+        "Кешіріңіз."
+    )
+    if docs:
+        doc = docs[0]
+        excerpt = " ".join((doc.body or "").split())[:400]
+        lines.append(f"Ресми дереккөз: {_display_source(doc)}")
+        if excerpt:
+            lines.append(excerpt)
+    lines.append(
+        "Нақты ақпаратты Student Support Center (SSC, Block B) береді. "
+        "Сондай-ақ /advisor деп жазып, сұрағыңызды кураторға жібере аласыз."
+    )
+    return "\n\n".join(lines)
+
 
 def _display_source(doc) -> str:
     src = (getattr(doc, "source_url", None) or "").strip()
@@ -202,6 +332,37 @@ def _sanitize_telegram(text: str) -> str:
     return text.strip()
 
 
+async def _complete(api_key: str, payload: dict) -> str:
+    """Send one chat-completions request and return the assistant text."""
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    async with httpx.AsyncClient(timeout=120) as client:
+        resp = await client.post(
+            f"{NVIDIA_BASE_URL}/chat/completions",
+            headers=headers,
+            json=payload,
+        )
+        if resp.status_code >= 400 and "reasoning" in payload:
+            # Some endpoints/models may reject the reasoning param; retry without it.
+            payload = {k: v for k, v in payload.items() if k != "reasoning"}
+            resp = await client.post(
+                f"{NVIDIA_BASE_URL}/chat/completions",
+                headers=headers,
+                json=payload,
+            )
+        resp.raise_for_status()
+        data = resp.json()
+    msg = data["choices"][0]["message"]
+    content = msg.get("content") or ""
+    if content and len(content) > 10:
+        return content
+    reasoning = msg.get("reasoning_content") or ""
+    cleaned = _strip_thinking(reasoning)
+    return cleaned if cleaned and len(cleaned) > 10 else ""
+
+
 async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MODEL, profile: dict | None = None) -> str:
     if not api_key:
         return "I'm temporarily unable to answer. No AI API key is configured. Please contact the SSC in Block B."
@@ -209,51 +370,50 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
     docs = find_relevant_docs(student_message)
     context = build_context(docs)
     profile_context = build_profile_context(profile)
+    lang = detect_language(student_message)
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
+    system_prompt = SYSTEM_PROMPT + (KAZAKH_PROMPT if lang == "kk" else "")
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": f"{profile_context}\n\n{context}\n\nStudent question: {student_message}\n\nAnswer the student following the hard rules above. If you cite a source, put it at the end."},
+    ]
     payload = {
         "model": model_name,
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": f"{profile_context}\n\n{context}\n\nStudent question: {student_message}\n\nAnswer the student following the hard rules above. If you cite a source, put it at the end."},
-        ],
+        "messages": messages,
         "temperature": 0.3,
         "max_tokens": 4000,
         "reasoning": {"effort": "low"},
     }
 
     try:
-        async with httpx.AsyncClient(timeout=120) as client:
-            resp = await client.post(
-                f"{NVIDIA_BASE_URL}/chat/completions",
-                headers=headers,
-                json=payload,
-            )
-            if resp.status_code >= 400:
-                # Some endpoints/models may reject reasoning param; retry without it.
-                payload.pop("reasoning", None)
-                resp = await client.post(
-                    f"{NVIDIA_BASE_URL}/chat/completions",
-                    headers=headers,
-                    json=payload,
-                )
-            resp.raise_for_status()
-            data = resp.json()
-        msg = data["choices"][0]["message"]
-        content = msg.get("content") or ""
-        text = ""
-        if content and len(content) > 10:
-            text = content
-        else:
-            reasoning = msg.get("reasoning_content") or ""
-            cleaned = _strip_thinking(reasoning)
-            if cleaned and len(cleaned) > 10:
-                text = cleaned
+        text = await _complete(api_key, payload)
         if not text:
             return "I could not generate a reply. Please try again."
+
+        # Kazakh guard: one repair pass, then a hand-written Kazakh fallback.
+        if lang == "kk":
+            issues = kazakh_issues(text)
+            if issues:
+                repair_messages = messages + [
+                    {"role": "assistant", "content": text},
+                    {
+                        "role": "user",
+                        "content": (
+                            "Бұл жауапта қазақ тіліндегі қателер бар: "
+                            + "; ".join(issues)
+                            + ".\n\nБүкіл жауапты тек дұрыс қазақ тілінде (кирилл әрпімен) "
+                            "қайта жаз. Орыс, ағылшын және түрік сөздерін қолданба. "
+                            "Латын әрпін тек SDU, SSC, Telegram, PDF, /advisor сияқты "
+                            "атауларда ғана қалдыр. Фактілер мен дереккөзді өзгертпе."
+                        ),
+                    },
+                ]
+                repair_payload = dict(payload, messages=repair_messages, temperature=0.2)
+                repaired = await _complete(api_key, repair_payload)
+                if repaired and not kazakh_issues(repaired):
+                    text = repaired
+                else:
+                    text = kazakh_fallback(docs, profile)
         # Normalize source placement: move "Source:" lines/blocks to the end.
         lines = [ln.rstrip() for ln in text.strip().splitlines()]
         source_lines = []
