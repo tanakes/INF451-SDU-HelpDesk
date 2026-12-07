@@ -39,23 +39,6 @@ Dispatch marker: if you need to send an official file/image, place [send:path/to
 Do not output internal monologue, planning, or status updates. Output only the final user-facing reply.
 """
 
-KAZAKH_PROMPT = """
-
-KAZAKH MODE (the student wrote in Kazakh, so the whole reply must be Kazakh):
-
-1. Write only in Kazakh Cyrillic. Every sentence, heading and bullet is Kazakh. No Russian sentences, no English sentences, no Turkish words.
-2. Never use Turkish letters: ı, ş, ğ, ç, ö, ü (and their capitals). Kazakh has ө and ү, not ö and ü.
-3. Never put Latin letters inside a Kazakh word. The forms are "сұрақтарыңыз", "жауап", "көмектесу" — not "sorularыңыз", not "Sorular". Latin is allowed only in whole words that are names or commands: SDU, SSC, Block B, Telegram, PDF, /advisor, /profile.
-4. Use university terms correctly: мамандық (major), курс (year of study), оқу ақысы (tuition), жатақхана (dormitory), транскрипт, пән қосу/тастау (add/drop), куратор немесе эдвайзер (advisor), өтініш (ticket), кесте (schedule), емтихан (exam), кредит.
-5. Never use "мәжор" for major and never use "сынып" for the university year. A third-year student is "3 курс", not "3 сынып".
-6. Greeting style: "Сәлеметсіз бе! 👋" for a greeting, and answer the question in the same message. Do not thank the student for asking.
-7. Keep the facts and the source line as they are. The source name stays in its original spelling.
-
-Example of the required style:
-Student: Сәлем
-Reply: Сәлеметсіз бе! 👋 Мен SDU University Help Desk ботымын. Оқу ақысы, пән қосу немесе тастау, жатақхана, транскрипт және басқа да қызметтер бойынша сұрағыңызды жазыңыз.
-"""
-
 KAZAKH_LETTERS = set("әғқңөұүһіӘҒҚҢӨҰҮҺІ")
 TURKISH_LETTERS = set("ışğçöüŞİĞÇÖÜ")
 TURKISH_WORDS = (
@@ -102,6 +85,17 @@ def detect_language(text: str) -> str:
         return "ru"
     return "en"
 
+
+KAZAKH_TRANSLATE_PROMPT = """Translate the text the user sends into Kazakh (Cyrillic alphabet).
+
+Rules:
+1. Output only the translation, nothing else.
+2. Keep names, URLs, e-mail addresses, numbers, dates and command names exactly as they are: SDU, SSC, Block B, Telegram, PDF, /advisor, /profile, https://...
+3. Use correct university terms: мамандық (major), курс (year of study), оқу ақысы (tuition), жатақхана (dormitory), транскрипт, пән қосу/тастау, куратор (advisor), өтініш (ticket).
+4. Never use Turkish letters (ı, ş, ğ, ç, ö, ü) and never put Latin letters inside a Kazakh word.
+5. Do not add, remove or explain anything. Translate sentence by sentence.
+6. Keep the blank lines between paragraphs.
+"""
 
 KAZAKH_GREETINGS = (
     "сәлем",
@@ -482,6 +476,22 @@ async def _complete(api_key: str, payload: dict) -> str:
     return cleaned if cleaned and len(cleaned) > 10 else ""
 
 
+async def _translate_kazakh(api_key: str, model_name: str, english_text: str, temperature: float = 0.15) -> str:
+    payload = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": KAZAKH_TRANSLATE_PROMPT},
+            {"role": "user", "content": english_text},
+        ],
+        "temperature": temperature,
+        "max_tokens": 2000,
+    }
+    text = await _complete(api_key, payload)
+    if not text:
+        return ""
+    return kazakh_normalize(text)
+
+
 async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MODEL, profile: dict | None = None) -> str:
     if not api_key:
         return "I'm temporarily unable to answer. No AI API key is configured. Please contact the SSC in Block B."
@@ -495,10 +505,18 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
     if lang == "kk" and is_kazakh_greeting(student_message):
         return kazakh_greeting(profile)
 
-    system_prompt = SYSTEM_PROMPT + (KAZAKH_PROMPT if lang == "kk" else "")
+    system_prompt = SYSTEM_PROMPT
+    question = (
+        f"{profile_context}\n\n{context}\n\nStudent question: {student_message}\n\n"
+        "Answer the student following the hard rules above. If you cite a source, put it at the end."
+    )
+    if lang == "kk":
+        # The model writes English well and Kazakh badly, so the answer is
+        # written in English and then translated sentence by sentence.
+        question += "\n\nWrite this answer in English. It is translated into Kazakh afterwards."
     messages = [
         {"role": "system", "content": system_prompt},
-        {"role": "user", "content": f"{profile_context}\n\n{context}\n\nStudent question: {student_message}\n\nAnswer the student following the hard rules above. If you cite a source, put it at the end."},
+        {"role": "user", "content": question},
     ]
     payload = {
         "model": model_name,
@@ -520,40 +538,28 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
             return fallback_for(lang, docs, profile)
 
         if lang == "kk":
-            text = kazakh_normalize(text)
-
-        issues = language_issues(lang, text)
-        if issues:
-            repair_messages = messages + [
-                {"role": "assistant", "content": text},
-                {"role": "user", "content": _repair_instruction(lang, issues)},
-            ]
-            repair_payload = dict(payload, messages=repair_messages, temperature=0.2)
-            repaired = await _complete(api_key, repair_payload)
-            if repaired and lang == "kk":
-                repaired = kazakh_normalize(repaired)
-            if repaired and not language_issues(lang, repaired):
-                text = repaired
+            translated = await _translate_kazakh(api_key, model_name, text)
+            if not translated or kazakh_issues(translated):
+                print(f"LLM_TRANSLATE_RETRY issues={kazakh_issues(translated)}")
+                translated = await _translate_kazakh(api_key, model_name, text, temperature=0.05)
+            if translated and not kazakh_issues(translated):
+                text = translated
             else:
-                # Second repair: shorter answer, lower temperature.
-                short_messages = repair_messages[:2] + [
-                    {
-                        "role": "user",
-                        "content": (
-                            _repair_instruction(lang, issues)
-                            + " Write at most four short sentences. "
-                            "Use simple words only."
-                        ),
-                    }
+                print(f"LLM_LANGUAGE_FALLBACK lang=kk issues={kazakh_issues(translated)}")
+                return fallback_for(lang, docs, profile)
+        else:
+            issues = language_issues(lang, text)
+            if issues:
+                repair_messages = messages + [
+                    {"role": "assistant", "content": text},
+                    {"role": "user", "content": _repair_instruction(lang, issues)},
                 ]
-                short_payload = dict(payload, messages=short_messages, temperature=0.15, max_tokens=600)
-                retried = await _complete(api_key, short_payload)
-                if retried and lang == "kk":
-                    retried = kazakh_normalize(retried)
-                if retried and not language_issues(lang, retried):
-                    text = retried
+                repair_payload = dict(payload, messages=repair_messages, temperature=0.2)
+                repaired = await _complete(api_key, repair_payload)
+                if repaired and not language_issues(lang, repaired):
+                    text = repaired
                 else:
-                    print(f"LLM_LANGUAGE_FALLBACK lang={lang} issues={issues} text={text[:200]!r}")
+                    print(f"LLM_LANGUAGE_FALLBACK lang={lang} issues={issues}")
                     text = fallback_for(lang, docs, profile)
         # Normalize source placement: move "Source:" lines/blocks to the end.
         lines = [ln.rstrip() for ln in text.strip().splitlines()]

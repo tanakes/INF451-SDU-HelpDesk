@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""The Kazakh reply guard: detection, validation, repair, fallback."""
+"""The Kazakh reply guard: detection, validation, translation, fallback."""
 import pytest
 
 import llm
@@ -17,6 +17,8 @@ GOOD_REPLY = """Сәлеметсіз бе! 👋
 
 Source: Academic Policy 2024"""
 
+ENGLISH_ANSWER = "Take your student ID to the Registrar Office in Block B."
+
 
 class FakeDoc:
     def __init__(self, title="Transcript rules", body="Take your student ID to the Registrar Office.", source_url="https://sdu.edu.kz/academic-policy"):
@@ -25,6 +27,10 @@ class FakeDoc:
         self.category = "transcripts"
         self.source_url = source_url
         self.source_label = "Academic Policy 2024"
+
+
+def is_translate_call(payload):
+    return "Translate the text" in payload["messages"][0]["content"]
 
 
 def test_detect_language_kazakh():
@@ -57,42 +63,100 @@ def test_russian_sentences_are_rejected():
     assert llm.kazakh_issues(text)
 
 
+def test_wrong_year_phrase_is_flagged():
+    assert llm.kazakh_issues("Сіз 2 курсты оқитынасыз.")
+
+
 def test_fallback_is_clean_kazakh():
     text = llm.kazakh_fallback([FakeDoc()], {"major": "Computer Science", "year": 3})
     assert "мамандығында" in text
     assert "курста" in text
+    assert "https://sdu.edu.kz/academic-policy" in text
     assert llm.kazakh_issues(text) == []
 
 
 @pytest.mark.asyncio
-async def test_answer_retries_and_accepts_repaired_kazakh(monkeypatch):
+async def test_kazakh_question_is_answered_in_english_then_translated(monkeypatch):
     calls = []
 
     async def fake_complete(api_key, payload):
-        calls.append(payload["messages"][-1]["content"][-200:])
-        if len(calls) == 1:
-            return REPORTED_BAD_REPLY
-        return GOOD_REPLY
+        calls.append(payload)
+        return GOOD_REPLY if is_translate_call(payload) else ENGLISH_ANSWER
 
     monkeypatch.setattr(llm, "_complete", fake_complete)
-    monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [])
+    monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [FakeDoc()])
 
     reply = await llm.answer("Транскрипт қалай аламын?", "test-key")
+
     assert len(calls) == 2
-    assert "мамандығында" in reply
-    assert not llm.kazakh_issues(reply)
+    assert not is_translate_call(calls[0])
+    assert is_translate_call(calls[1])
+    assert "Write this answer in English" in calls[0]["messages"][-1]["content"]
+    assert reply == GOOD_REPLY
+    assert llm.kazakh_issues(reply) == []
 
 
 @pytest.mark.asyncio
-async def test_answer_falls_back_when_repair_fails(monkeypatch):
+async def test_empty_reply_is_retried(monkeypatch):
+    calls = []
+
     async def fake_complete(api_key, payload):
-        return REPORTED_BAD_REPLY
+        calls.append(payload)
+        if is_translate_call(payload):
+            return GOOD_REPLY
+        return "" if len(calls) == 1 else ENGLISH_ANSWER
+
+    monkeypatch.setattr(llm, "_complete", fake_complete)
+    monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [FakeDoc()])
+
+    reply = await llm.answer("Транскрипт қалай аламын?", "test-key")
+    assert len(calls) == 3
+    assert reply == GOOD_REPLY
+
+
+@pytest.mark.asyncio
+async def test_empty_reply_twice_gives_kazakh_fallback(monkeypatch):
+    async def fake_complete(api_key, payload):
+        return ""
 
     monkeypatch.setattr(llm, "_complete", fake_complete)
     monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [FakeDoc()])
 
     reply = await llm.answer("Транскрипт қалай аламын?", "test-key")
     assert "Student Support Center" in reply
+    assert llm.kazakh_issues(reply) == []
+
+
+@pytest.mark.asyncio
+async def test_bad_translation_is_retried_once(monkeypatch):
+    calls = []
+
+    async def fake_complete(api_key, payload):
+        calls.append(payload)
+        if not is_translate_call(payload):
+            return ENGLISH_ANSWER
+        return REPORTED_BAD_REPLY if len(calls) == 2 else GOOD_REPLY
+
+    monkeypatch.setattr(llm, "_complete", fake_complete)
+    monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [FakeDoc()])
+
+    reply = await llm.answer("Транскрипт қалай аламын?", "test-key")
+    assert len(calls) == 3
+    assert reply == GOOD_REPLY
+    assert not llm.kazakh_issues(reply)
+
+
+@pytest.mark.asyncio
+async def test_bad_translation_twice_uses_fallback(monkeypatch):
+    async def fake_complete(api_key, payload):
+        return REPORTED_BAD_REPLY if is_translate_call(payload) else ENGLISH_ANSWER
+
+    monkeypatch.setattr(llm, "_complete", fake_complete)
+    monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [FakeDoc()])
+
+    reply = await llm.answer("Транскрипт қалай аламын?", "test-key")
+    assert "Student Support Center" in reply
+    assert "Сіз Computer Science мамандығында" not in reply
     assert llm.kazakh_issues(reply) == []
 
 
@@ -106,35 +170,6 @@ async def test_russian_reply_is_not_guarded(monkeypatch):
 
     reply = await llm.answer("Здравствуйте, как получить транскрипт?", "test-key")
     assert "Registrar" in reply
-
-
-@pytest.mark.asyncio
-async def test_empty_reply_is_retried(monkeypatch):
-    calls = []
-
-    async def fake_complete(api_key, payload):
-        calls.append(1)
-        return "" if len(calls) == 1 else GOOD_REPLY
-
-    monkeypatch.setattr(llm, "_complete", fake_complete)
-    monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [])
-
-    reply = await llm.answer("Транскрипт қалай аламын?", "test-key")
-    assert len(calls) == 2
-    assert "мамандығында" in reply
-
-
-@pytest.mark.asyncio
-async def test_empty_reply_twice_gives_kazakh_fallback(monkeypatch):
-    async def fake_complete(api_key, payload):
-        return ""
-
-    monkeypatch.setattr(llm, "_complete", fake_complete)
-    monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [])
-
-    reply = await llm.answer("Транскрипт қалай аламын?", "test-key")
-    assert "Student Support Center" in reply
-    assert llm.kazakh_issues(reply) == []
 
 
 def test_english_question_with_kazakh_reply_is_flagged():
@@ -177,7 +212,6 @@ async def test_greeting_skips_the_model(monkeypatch):
     assert llm.kazakh_issues(reply) == []
 
 
-
 @pytest.mark.asyncio
 async def test_english_question_gets_english_repair(monkeypatch):
     calls = []
@@ -194,4 +228,3 @@ async def test_english_question_gets_english_repair(monkeypatch):
     reply = await llm.answer("How do I get a transcript?", "test-key")
     assert reply.startswith("Go to the Registrar")
     assert len(calls) == 2
-
