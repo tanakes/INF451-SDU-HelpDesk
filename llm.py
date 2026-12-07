@@ -493,6 +493,7 @@ async def _translate_kazakh(api_key: str, model_name: str, english_text: str, te
 
 
 async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MODEL, profile: dict | None = None) -> str:
+    recent: list[str] = []
     if not api_key:
         return "I'm temporarily unable to answer. No AI API key is configured. Please contact the SSC in Block B."
 
@@ -535,18 +536,22 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
             text = await _complete(api_key, retry_payload)
         if not text:
             print(f"LLM_EMPTY_REPLY lang={lang}")
-            return fallback_for(lang, docs, profile)
+            return fallback_for(lang, docs, profile) + ("\n\n[debug] empty reply" if lang == "kk" else "")
 
         if lang == "kk":
             translated = await _translate_kazakh(api_key, model_name, text)
+            recent.append(f"try1 len={len(translated)} head={translated[:120]!r}")
             if not translated or kazakh_issues(translated):
                 print(f"LLM_TRANSLATE_RETRY issues={kazakh_issues(translated)}")
                 translated = await _translate_kazakh(api_key, model_name, text, temperature=0.05)
+                recent.append(f"try2 len={len(translated)} head={translated[:120]!r}")
             if translated and not kazakh_issues(translated):
                 text = translated
             else:
-                print(f"LLM_LANGUAGE_FALLBACK lang=kk issues={kazakh_issues(translated)}")
-                return fallback_for(lang, docs, profile)
+                problems = kazakh_issues(translated)
+                print(f"LLM_LANGUAGE_FALLBACK lang=kk issues={problems}")
+                recent.append(f"kk issues={problems} len={len(translated)} head={translated[:160]!r}")
+                return fallback_for(lang, docs, profile) + "\n\n[debug] " + " || ".join(recent[-2:])
         else:
             issues = language_issues(lang, text)
             if issues:
