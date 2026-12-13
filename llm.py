@@ -69,6 +69,9 @@ RUSSIAN_WORDS = (
     "который",
 )
 WORD_RE = re.compile(r"[A-Za-zА-Яа-яӘәҒғҚқҢңӨөҰұҮүҺһІіЁё]+")
+FOREIGN_SCRIPT_RE = re.compile(
+    r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\u0600-\u06ff\u0e00-\u0e7f]"
+)
 
 
 def detect_language(text: str) -> str:
@@ -179,6 +182,9 @@ def kazakh_issues(text: str) -> list[str]:
     if turkish_hits:
         problems.append("Turkish words: " + ", ".join(turkish_hits))
 
+    if FOREIGN_SCRIPT_RE.search(text):
+        problems.append("text in another script")
+
     russian_hits = [w for w in RUSSIAN_WORDS if w in low]
     if len(russian_hits) >= 2:
         problems.append("Russian words: " + ", ".join(russian_hits))
@@ -250,6 +256,8 @@ def language_issues(lang: str, text: str) -> list[str]:
         return kazakh_issues(text)
     if not text:
         return ["empty reply"]
+    if FOREIGN_SCRIPT_RE.search(text):
+        return ["the reply contains text in another script"]
     cyrillic = len(re.findall(r"[А-Яа-яӘәҒғҚқҢңӨөҰұҮүҺһІіЁё]", text))
     latin = len(re.findall(r"[A-Za-z]", text))
     if lang == "en" and cyrillic > latin:
@@ -676,12 +684,21 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
         source_lines = []
         other_lines = []
         for ln in lines:
-            is_source = bool(re.match(r"(?i)^\s*[^\w\s]{0,3}\s*(?:official\s+source|source)\s*:", ln))
+            is_source = bool(
+                re.match(
+                    r"(?i)^\s*[^\w\s]{0,3}\s*(?:official\s+source|source|источник|дереккөз)\s*:",
+                    ln,
+                )
+            )
             if not is_source and "/knowledge_base/" in ln.lower() and "source" in ln.lower():
                 is_source = True
             if is_source:
                 cleaned = ln.strip()
-                m = re.search(r"Source:\s*(.+)$", cleaned, flags=re.IGNORECASE)
+                m = re.search(
+                    r"(?:source|источник|дереккөз)\s*:\s*(.+)$",
+                    cleaned,
+                    flags=re.IGNORECASE,
+                )
                 if m:
                     val = m.group(1).strip()
                     norm = val.replace("\\", "/")

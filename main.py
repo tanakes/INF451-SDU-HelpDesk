@@ -911,7 +911,7 @@ MENU_TOPICS = {
 # A citation line may start with an emoji badge ("📌 Source: ...") as well.
 SOURCE_LINE_PATTERN = (
     r"(?mi)^\s*[^\w\s]{0,3}\s*"
-    r"(?:official\s+source|source|официальный\s+источник|ресми\s+дереккөз)"
+    r"(?:official\s+source|source|официальный\s+источник|источник|ресми\s+дереккөз|дереккөз)"
     r"\s*:\s*.+$"
 )
 
@@ -2280,16 +2280,11 @@ def _process_webhook(data: dict) -> Response:
             reply = _re.sub(r"(?i)\[\s*Source\s*:[^\]]*\]", "", reply)
             reply = _re.sub(r"(?m)^\s*📖\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
             reply = _re.sub(r"(?m)^\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
-            # Determine the source label from KB docs
+            # Cite the document that actually drove the answer (top match).
             labels = []
-            for d in kb_docs:
-                lbl = _source_for_doc(d)
-                if not lbl or lbl not in labels:
-                    if lbl:
-                        labels.append(lbl)
-            # Drop the generic "advisors" label when a real source is present.
-            if len(labels) > 1:
-                labels = [lbl for lbl in labels if lbl.lower() != "advisors"] or labels
+            primary = _source_for_doc(kb_docs[0]) if kb_docs else ""
+            if primary:
+                labels.append(primary)
             source_labels = set(labels) or {"Student Community Guide"}
             # Remove "official" claims only when source is advisor-defined (not official)
             source_labels_str = ", ".join(labels) or "Student Community Guide"

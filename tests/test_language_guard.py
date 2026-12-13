@@ -269,3 +269,10 @@ def test_analytics_language_label_matches_the_question():
     assert main._language_label("Как получить справку?") == "Russian"
     assert main._language_label("Жатақхана туралы айтыңыз") == "Kazakh"
     assert main._language_label("Where is the library?") == "English"
+
+
+def test_reply_in_another_script_is_rejected():
+    assert llm.language_issues("ru", "Справка готова. 军事服务 нужно указать.") == [
+        "the reply contains text in another script"
+    ]
+    assert llm.kazakh_issues("Жауап дайын. 军事服务") == ["text in another script"]
