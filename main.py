@@ -32,7 +32,7 @@ import httpx
 
 import academic_calendar
 import knowledge_base
-from llm import answer
+from llm import answer, detect_language
 from knowledge_base import (
     find_relevant_docs,
     DOCS,
@@ -764,9 +764,44 @@ async def static_file(path: str):
 # ---------------------------------------------------------------------------
 # Message sending helpers
 # ---------------------------------------------------------------------------
+MAX_MESSAGE_CHARS = 4000
+
+
+def _chunk_text(text: str, limit: int = MAX_MESSAGE_CHARS) -> list[str]:
+    """Split a long reply on paragraph boundaries so Telegram accepts it."""
+    text = (text or "").strip()
+    if len(text) <= limit:
+        return [text]
+    chunks: list[str] = []
+    buffer = ""
+    for paragraph in text.split("\n\n"):
+        candidate = f"{buffer}\n\n{paragraph}" if buffer else paragraph
+        if len(candidate) <= limit:
+            buffer = candidate
+            continue
+        if buffer:
+            chunks.append(buffer)
+            buffer = ""
+        while len(paragraph) > limit:
+            chunks.append(paragraph[:limit])
+            paragraph = paragraph[limit:]
+        buffer = paragraph
+    if buffer:
+        chunks.append(buffer)
+    return chunks
+
+
 def _send_message(chat_id: str | int, text: str) -> dict:
     if not BOT_TOKEN:
         return {"success": False, "error": "BOT_TOKEN not configured"}
+    for chunk in _chunk_text(text):
+        result = _send_message_chunk(chat_id, chunk)
+        if not result["success"]:
+            return result
+    return {"success": True}
+
+
+def _send_message_chunk(chat_id: str | int, text: str) -> dict:
     payload = {"chat_id": chat_id, "text": text}
     try:
         resp = httpx.post(
@@ -873,6 +908,13 @@ MENU_TOPICS = {
     "4": "Transcripts",
 }
 
+# A citation line may start with an emoji badge ("📌 Source: ...") as well.
+SOURCE_LINE_PATTERN = (
+    r"(?mi)^\s*[^\w\s]{0,3}\s*"
+    r"(?:official\s+source|source|официальный\s+источник|ресми\s+дереккөз)"
+    r"\s*:\s*.+$"
+)
+
 
 def _menu_topic_doc(number: str):
     """Return the knowledge-base document that belongs to a menu number."""
@@ -903,6 +945,28 @@ def _doc_by_suffix(suffix: str):
         if doc.path.replace("\\", "/").lower().endswith(want):
             return doc
     return None
+
+
+def _looks_like_profile_statement(text: str) -> bool:
+    """True for a short self-description, false for a question about a course."""
+    lower = " ".join((text or "").lower().split())
+    intent = any(kw in lower for kw in ("i am a", "i'm a", "my degree", "student year", "my major"))
+    detail = any(kw in lower for kw in ("bachelor", "master", "phd", "doctoral", "year", "student"))
+    question_words = (
+        "?", "how ", "what ", "where ", "when ", "why ", "can i", "could i",
+        "do i", "does ", "is there", "are there", "как ", "что ", "где ",
+        "қалай ", "ма?", "ме?",
+    )
+    looks_like_question = any(word in lower for word in question_words)
+    return intent and detail and not looks_like_question and len(lower.split()) <= 14
+
+
+LANGUAGE_LABELS = {"en": "English", "ru": "Russian", "kk": "Kazakh"}
+
+
+def _language_label(text: str) -> str:
+    """Map a detected language code to the label used in analytics."""
+    return LANGUAGE_LABELS.get(detect_language(text or ""), "English")
 
 
 def _source_for_doc(doc) -> str:
@@ -1269,7 +1333,7 @@ def _process_webhook(data: dict) -> Response:
                 if not result["success"]:
                     print(f"SEND_FAILED: {result['error']}")
                 _save_session_transcript(session_id, sender, text, reply)
-                log_query(now, "Other / Not covered", "English", "answered", escalation_context[:160])
+                log_query(now, "Other / Not covered", _language_label(escalation_context), "answered", escalation_context[:160])
                 return Response(status_code=200)
             clear_user_state(chat_id)
 
@@ -1285,7 +1349,7 @@ def _process_webhook(data: dict) -> Response:
                 _save_session_transcript(session_id, sender, text, reply)
                 log_query(
                     now,
-                    MENU_TOPICS[menu_choice].capitalize(),
+                    topic_doc.category,
                     "English",
                     "answered",
                     f"Menu choice {menu_choice}",
@@ -1691,7 +1755,6 @@ def _process_webhook(data: dict) -> Response:
         #   /ratings full <N>           - show full answer for rating #N
         #   /ratings reset              - clear all ratings (confirmation required)
         if command == "/ratings":
-            print(f"DEBUG ratings: command={command!r}, text={text!r}, chat_id={chat_id}")
             if not _is_staff_chat(chat_id):
                 reply = "🔒 Access Restricted: This command is only available inside the authorized staff group."
                 _send_message(chat_id, reply)
@@ -2003,7 +2066,12 @@ def _process_webhook(data: dict) -> Response:
             t = data["tickets"]
             r = data["ratings"]
 
-            cat_lines = [f"• {k}: {v}" for k, v in q["top_categories"][:6]] or ["• None"]
+            merged_categories: dict[str, int] = {}
+            for key, value in q["top_categories"]:
+                name = str(key).strip().lower() or "other / not covered"
+                merged_categories[name] = merged_categories.get(name, 0) + int(value)
+            top_categories = sorted(merged_categories.items(), key=lambda kv: kv[1], reverse=True)[:6]
+            cat_lines = [f"• {name.capitalize()}: {value}" for name, value in top_categories] or ["• None"]
             lang_lines = [
                 f"• {k}: {v}"
                 for k, v in sorted(q["by_language"].items(), key=lambda x: (-x[1], str(x[0])))
@@ -2040,20 +2108,35 @@ def _process_webhook(data: dict) -> Response:
             last_q = awaiting_feedback.get("question", "")
             last_a = awaiting_feedback.get("answer", "")
             feedback_text = text.strip()
-            if feedback_text:
-                save_rating(chat_id, last_q, last_a, "down", now, feedback_text)
-                reply = f"📝 Feedback recorded: \"{feedback_text}\""
+            looks_like_new_question = "?" in feedback_text or len(feedback_text) > 160
+            if feedback_text.startswith("/") or looks_like_new_question:
+                # A command or a new question cancels the optional feedback prompt.
+                state.pop("awaiting_rating_feedback", None)
+                set_user_state(chat_id, state)
             else:
-                reply = "Feedback not recorded (empty message)."
-            state.pop("awaiting_rating_feedback", None)
-            set_user_state(chat_id, state)
-            result = _send_message(chat_id, reply)
-            if not result["success"]:
-                print(f"SEND_FAILED: {result['error']}")
-            _save_session_transcript(session_id, sender, text, reply)
-            return Response(status_code=200)
+                if feedback_text:
+                    save_rating(chat_id, last_q, last_a, "down", now, feedback_text)
+                    reply = f"📝 Feedback recorded: \"{feedback_text}\""
+                else:
+                    reply = "Feedback not recorded (empty message)."
+                state.pop("awaiting_rating_feedback", None)
+                set_user_state(chat_id, state)
+                result = _send_message(chat_id, reply)
+                if not result["success"]:
+                    print(f"SEND_FAILED: {result['error']}")
+                _save_session_transcript(session_id, sender, text, reply)
+                return Response(status_code=200)
 
         # US-12: /ratings reset uses an explicit "confirm" argument, handled above.
+
+        if command:
+            reply = (
+                f"Unknown command: {command}\n\n"
+                "Send /help to see the available commands, or write your question in plain text."
+            )
+            _send_message(chat_id, reply)
+            _save_session_transcript(session_id, sender, text, reply)
+            return Response(status_code=200)
 
         # в”Ђв”Ђ US-04: Document dispatch commands в”Ђв”Ђ
         # Handle requests for specific documents like "send me the campus map"
@@ -2133,7 +2216,11 @@ def _process_webhook(data: dict) -> Response:
                     result = _send_document(chat_id, abs_path)
 
                 if not result["success"]:
-                    reply = f"❌ Failed to send {resource.get('title', 'Document')}. Error: {result['error']}"
+                    print(f"DOC_SEND_FAILED: {result.get('error')}")
+                    reply = (
+                        f"❌ I could not send {resource.get('title', 'that document')} right now. "
+                        "Please try again later or contact the SSC in Block B."
+                    )
                     _send_message(chat_id, reply)
                 else:
                     reply = f"📎 Here is your document: {resource.get('title', 'Document')}"
@@ -2142,10 +2229,8 @@ def _process_webhook(data: dict) -> Response:
                 _save_session_transcript(session_id, sender, text, reply if result["success"] else f"Document dispatch failed: {result.get('error', 'unknown')}")
                 return Response(status_code=200)
 
-        # US-08: Profile setting from natural language
-        if any(kw in lower for kw in ["i am a", "i'm a", "my degree", "student year", "my major"]) and any(
-            kw in lower for kw in ["bachelor", "master", "phd", "doctoral", "year", "student"]
-        ):
+        # US-08: Profile setting from natural language (a short statement, not a question)
+        if _looks_like_profile_statement(text):
             prof = _parse_profile_text(text)
             save_profile(chat_id, prof["degree"], prof["year"], prof["major"], text[:200], now)
             reply = (
@@ -2174,10 +2259,7 @@ def _process_webhook(data: dict) -> Response:
         import re as _re
         if kb_docs:
             # Remove any existing source lines (the handler adds exactly one below)
-            reply = _re.sub(r"(?mi)^\s*Source:\s*.+$", "", reply)
-            reply = _re.sub(r"(?mi)^\s*Official source:\s*.+$", "", reply)
-            reply = _re.sub(r"(?mi)^\s*Официальный источник:\s*.+$", "", reply)
-            reply = _re.sub(r"(?mi)^\s*Ресми дереккөз:\s*.+$", "", reply)
+            reply = _re.sub(SOURCE_LINE_PATTERN, "", reply)
             reply = _re.sub(r"(?i)\[\s*Source\s*:[^\]]*\]", "", reply)
             reply = _re.sub(r"(?m)^\s*📖\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
             reply = _re.sub(r"(?m)^\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
@@ -2207,10 +2289,7 @@ def _process_webhook(data: dict) -> Response:
             reply = reply.rstrip() + f"\n\nSource: {source_labels_str}"
         else:
             # No KB docs found — remove any source references
-            reply = _re.sub(r"(?mi)^\s*Source:\s*.+$", "", reply)
-            reply = _re.sub(r"(?mi)^\s*Official source:\s*.+$", "", reply)
-            reply = _re.sub(r"(?mi)^\s*Официальный источник:\s*.+$", "", reply)
-            reply = _re.sub(r"(?mi)^\s*Ресми дереккөз:\s*.+$", "", reply)
+            reply = _re.sub(SOURCE_LINE_PATTERN, "", reply)
             reply = _re.sub(r"(?m)^\s*📖\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
             reply = _re.sub(r"(?m)^\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
             reply = reply.rstrip()
@@ -2268,9 +2347,13 @@ def _process_webhook(data: dict) -> Response:
             print(f"SEND_FAILED: {result['error']}")
         _save_session_transcript(session_id, sender, text, reply)
         category = kb_docs[0].category if kb_docs else "Other / Not covered"
-        log_query(now, category, "English", "answered" if kb_docs else "not covered", text[:160])
+        log_query(now, category, _language_label(text), "answered" if kb_docs else "not covered", text[:160])
         return Response(status_code=200)
     except Exception as exc:
-        error_reply = f"Debug error: {type(exc).__name__}: {str(exc)[:200]}"
+        print(f"WEBHOOK_ERROR: {type(exc).__name__}: {str(exc)[:300]}")
+        error_reply = (
+            "Something went wrong on my side. Please try again, or type /advisor "
+            "to reach a human advisor."
+        )
         _send_message(chat_id, error_reply)
         return Response(status_code=200)

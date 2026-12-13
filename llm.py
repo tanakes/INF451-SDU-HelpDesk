@@ -84,6 +84,9 @@ def detect_language(text: str) -> str:
         return "ru"
     if any(word in low for word in ("здравствуйте", "спасибо", "пожалуйста", "можно", "нужно", "почему", "сколько")):
         return "ru"
+    if re.search(r"[\u0400-\u04FF]", text):
+        # Any other Cyrillic text without Kazakh letters is Russian.
+        return "ru"
     return "en"
 
 
@@ -673,7 +676,7 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
         source_lines = []
         other_lines = []
         for ln in lines:
-            is_source = ln.strip().lower().startswith("source:")
+            is_source = bool(re.match(r"(?i)^\s*[^\w\s]{0,3}\s*(?:official\s+source|source)\s*:", ln))
             if not is_source and "/knowledge_base/" in ln.lower() and "source" in ln.lower():
                 is_source = True
             if is_source:

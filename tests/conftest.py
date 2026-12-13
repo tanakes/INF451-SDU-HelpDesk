@@ -17,13 +17,16 @@ class FakeKBDoc:
 def reset_runtime_caches():
     """Keep process-level caches from leaking between isolated tests."""
     import db
+    import knowledge_base
     import llm
     import main
 
+    saved_docs = knowledge_base.DOCS
     main._clear_timezone_cache()
     llm._CACHE.clear()
     db._reset_connection()
     yield
+    knowledge_base.DOCS = saved_docs
     db._reset_connection()
     main._clear_timezone_cache()
     llm._CACHE.clear()

@@ -209,14 +209,48 @@ def load_docs() -> List[KBDoc]:
 DOCS: List[KBDoc] = load_docs()
 
 
-def find_relevant_docs(query: str, limit: int = 3) -> List[KBDoc]:
-    """Score docs by keyword overlap and return top matches."""
-    q = query.lower()
+RETRIEVAL_ALIASES = (
+    ("справк", "transcript student service center ssc certificate"),
+    ("транскрип", "transcript"),
+    ("общежит", "dormitory student house"),
+    ("жатақхан", "dormitory student house"),
+    ("жатакхан", "dormitory student house"),
+    ("оплат", "tuition payment fees"),
+    ("оқу ақы", "tuition fees"),
+    ("стипенд", "scholarship"),
+    ("библиотек", "library"),
+    ("кітапхан", "library"),
+    ("вайфай", "wifi network"),
+    ("интернет", "internet wifi"),
+    ("кабинет", "room cabinet block"),
+    ("аудитор", "room cabinet block"),
+    ("дедлайн", "deadline"),
+    ("мерзім", "deadline"),
+    ("куратор", "advisor"),
+    ("расписан", "calendar schedule"),
+    ("регистрац", "registration"),
+    ("тіркел", "registration"),
+)
+
+
+def _score_docs(q: str, limit: int) -> List[KBDoc]:
+    tokens = set(re.findall(r"[\w']+", q))
     scored = []
     for doc in DOCS:
         score = 0
         for kw in doc.keywords:
-            if kw and kw in q:
+            if not kw:
+                continue
+            if kw.isdigit():
+                # A bare menu number only matches when it is the whole query.
+                if q.strip() == kw:
+                    score += 2
+                continue
+            if len(kw) <= 2:
+                if kw in tokens:
+                    score += 2
+                continue
+            if kw in q:
                 score += 2
         # menu_summary / title hints
         if doc.menu_summary and doc.menu_summary.lower() in q:
@@ -227,6 +261,22 @@ def find_relevant_docs(query: str, limit: int = 3) -> List[KBDoc]:
             scored.append((score, doc))
     scored.sort(key=lambda x: x[0], reverse=True)
     return [doc for _, doc in scored[:limit]]
+
+
+def find_relevant_docs(query: str, limit: int = 3) -> List[KBDoc]:
+    """Score docs by keyword overlap and return top matches.
+
+    Russian and Kazakh questions get English keyword expansions, but only when
+    the raw query matched nothing, so English scoring never changes.
+    """
+    q = (query or "").lower()
+    docs = _score_docs(q, limit)
+    if docs:
+        return docs
+    extra = [english for stem, english in RETRIEVAL_ALIASES if stem in q]
+    if not extra:
+        return []
+    return _score_docs(q + " " + " ".join(extra), limit)
 
 
 # ---------------------------------------------------------------------------

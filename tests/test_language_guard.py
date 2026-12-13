@@ -261,3 +261,11 @@ async def test_english_question_gets_english_repair(monkeypatch):
     reply = await llm.answer("How do I get a transcript?", "test-key")
     assert reply.startswith("Go to the Registrar")
     assert len(calls) == 2
+
+
+def test_analytics_language_label_matches_the_question():
+    import main
+
+    assert main._language_label("Как получить справку?") == "Russian"
+    assert main._language_label("Жатақхана туралы айтыңыз") == "Kazakh"
+    assert main._language_label("Where is the library?") == "English"
