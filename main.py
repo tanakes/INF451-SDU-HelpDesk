@@ -905,6 +905,17 @@ def _doc_by_suffix(suffix: str):
     return None
 
 
+def _source_for_doc(doc) -> str:
+    """Return a student-facing source for a document: the official URL first."""
+    url = (getattr(doc, "source_url", None) or "").strip()
+    if url.startswith("http://") or url.startswith("https://"):
+        return url
+    label = (getattr(doc, "source_label", None) or "").strip()
+    if not label or label.lower().endswith(".md") or "knowledge_base" in label.replace("\\", "/").lower():
+        return ""
+    return label
+
+
 def _menu_topic_reply(doc) -> str:
     """Send the knowledge-base summary for a menu topic, without calling the model."""
     summary = " ".join((doc.menu_summary or "").split()).lstrip(">| ").strip()
@@ -2159,7 +2170,7 @@ def _process_webhook(data: dict) -> Response:
         else:
             reply = anyio.from_thread.run(partial(answer, profile=profile), text, NVIDIA_API_KEY)
 
-        # Handle source citation — use actual source_label from KB docs
+        # Handle source citation — use the official URL of each KB doc
         import re as _re
         if kb_docs:
             # Remove any existing source lines (the handler adds exactly one below)
@@ -2167,17 +2178,24 @@ def _process_webhook(data: dict) -> Response:
             reply = _re.sub(r"(?mi)^\s*Official source:\s*.+$", "", reply)
             reply = _re.sub(r"(?mi)^\s*Официальный источник:\s*.+$", "", reply)
             reply = _re.sub(r"(?mi)^\s*Ресми дереккөз:\s*.+$", "", reply)
+            reply = _re.sub(r"(?i)\[\s*Source\s*:[^\]]*\]", "", reply)
             reply = _re.sub(r"(?m)^\s*📖\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
             reply = _re.sub(r"(?m)^\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
             # Determine the source label from KB docs
-            source_labels = set()
+            labels = []
             for d in kb_docs:
-                lbl = getattr(d, "source_label", None) or "advisors"
-                source_labels.add(lbl)
+                lbl = _source_for_doc(d)
+                if not lbl or lbl not in labels:
+                    if lbl:
+                        labels.append(lbl)
+            # Drop the generic "advisors" label when a real source is present.
+            if len(labels) > 1:
+                labels = [lbl for lbl in labels if lbl.lower() != "advisors"] or labels
+            source_labels = set(labels) or {"Student Community Guide"}
             # Remove "official" claims only when source is advisor-defined (not official)
-            source_labels_str = ", ".join(sorted(source_labels))
+            source_labels_str = ", ".join(labels) or "Student Community Guide"
             is_official_source = any(
-                lbl and lbl.lower() not in ("advisors",)
+                lbl and lbl.lower() not in ("advisors", "student community guide")
                 for lbl in source_labels
             )
             if not is_official_source:

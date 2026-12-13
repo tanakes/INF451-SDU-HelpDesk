@@ -31,7 +31,7 @@ HARD RULES (never break):
 4. Ground every factual answer strictly in the provided knowledge base context. Cite a source at the very end of your reply (last line/paragraph), not at the beginning. Use only official sources (official URL or official PDF/regulation name) when available. If no official source is available, cite "Student Community Guide". Never cite internal .md files or internal system paths.
 5. If the answer is not in the knowledge base, say so concisely, direct the student to the SSC in Block B, and offer to escalate to a human advisor. Never hallucinate.
 6. Reply in the language of the student's most recent message (Kazakh, Russian, or English).
-7. Keep facts (numbers, dates, contacts, URLs, regulation codes) exactly as written in the knowledge base.
+7. Keep facts (numbers, dates, contacts, URLs, regulation codes) exactly as written in the knowledge base. Never invent a phone number, e-mail address, room number, price or deadline. If a contact is not written in the knowledge base context, leave it out instead of writing a masked placeholder such as 297-xxxxx.
 8. If a student profile is provided, use it to personalize the answer when relevant (for example, mention their degree/major/year and give the most relevant program-specific guidance available in the knowledge base) instead of giving an unnecessarily generic answer.
 9. Be professional, helpful, accurate, and empathetic.
 
@@ -423,6 +423,32 @@ def _looks_like_thinking(text: str) -> bool:
     return count >= 3
 
 
+PHONE_RE = re.compile(r"\+?\d[\d\s().\-]{6,}\d")
+MASKED_RE = re.compile(r"(?i)x{3,}|<\s*(?:phone|number|email)\s*>|\[\s*(?:phone|number|email)\s*\]")
+
+
+def _strip_unverified_contacts(text: str, context: str) -> str:
+    """Drop invented phone numbers and masked placeholders the model adds."""
+    if not text:
+        return text
+    allowed = re.sub(r"\D", "", context or "")
+    kept = []
+    for line in text.splitlines():
+        if MASKED_RE.search(line):
+            continue
+        low = line.lower()
+        looks_like_contact = any(
+            token in low
+            for token in ("phone", "tel", "contact", "телефон", "байланыс", "📞", "☎", "+7")
+        )
+        if looks_like_contact:
+            numbers = PHONE_RE.findall(line)
+            if numbers and any(re.sub(r"\D", "", num) not in allowed for num in numbers):
+                continue
+        kept.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+
+
 def _sanitize_telegram(text: str) -> str:
     if not text:
         return text
@@ -642,6 +668,7 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
                     print(f"LLM_LANGUAGE_FALLBACK lang={lang} issues={issues}")
                     text = fallback_for(lang, docs, profile)
         # Normalize source placement: move "Source:" lines/blocks to the end.
+        text = re.sub(r"(?i)\[\s*Source\s*:\s*([^\]]+)\]", r"Source: \1", text)
         lines = [ln.rstrip() for ln in text.strip().splitlines()]
         source_lines = []
         other_lines = []
@@ -682,6 +709,7 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
                     uniq_sources.append(sline)
             text = "\n".join(other_lines).strip() + "\n\n" + "\n".join(uniq_sources).strip()
         text = _sanitize_telegram(text)
+        text = _strip_unverified_contacts(text, context)
         text = text.strip()
         if text:
             _cache_put(cache_key, text)
