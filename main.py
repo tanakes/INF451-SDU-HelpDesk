@@ -888,10 +888,10 @@ def _menu_topic_reply(doc) -> str:
     if len(summary) < 4:
         summary = " ".join(doc.body.split())[:700]
     reply = f"📌 {doc.title}\n\n{summary}"
+    reply += "\n\nAsk a follow-up question, or type /advisor to reach a human advisor."
     source = (doc.source_url or doc.source_label or "").strip()
     if source:
         reply += f"\n\nSource: {source}"
-    reply += "\n\nAsk a follow-up question, or type /advisor to reach a human advisor."
     return reply
 
 HELP_MESSAGE = (

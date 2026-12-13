@@ -83,6 +83,7 @@ def test_dormitory_menu_number_answers_from_knowledge_base(client_with_docs):
     assert "Dormitory" in sent[-1][1]
     assert "boys' and girls' buildings" in sent[-1][1]
     assert "https://sdu.edu.kz/en/accomodation/" in sent[-1][1]
+    assert sent[-1][1].rstrip().endswith("https://sdu.edu.kz/en/accomodation/")
 
 
 def test_menu_number_with_trailing_dot_still_works(client_with_docs):
