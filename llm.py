@@ -649,6 +649,8 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
         # The model writes English well and Kazakh badly, so the answer is
         # written in English and then translated sentence by sentence.
         question += "\n\nWrite this answer in English. It is translated into Kazakh afterwards."
+    elif lang == "ru":
+        question += "\n\nWrite this answer in Russian. Do not use Kazakh, Turkish or English sentences."
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": question},

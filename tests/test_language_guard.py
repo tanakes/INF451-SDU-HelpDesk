@@ -288,3 +288,20 @@ def test_clean_russian_reply_passes():
     reply = "Справка готова в течение 48 часов. Обратитесь в SSC в Block B."
 
     assert llm.language_issues("ru", reply) == []
+
+
+@pytest.mark.asyncio
+async def test_russian_question_asks_the_model_for_russian(monkeypatch):
+    prompts = []
+
+    async def fake_complete(api_key, payload, timeout=35.0):
+        prompts.append(payload["messages"][-1]["content"])
+        return "Справка выдаётся в SSC в Block B."
+
+    monkeypatch.setattr(llm, "_complete", fake_complete)
+    monkeypatch.setattr(llm, "find_relevant_docs", lambda text: [])
+
+    await llm.answer("Как получить справку?", "test-key")
+
+    assert "in Russian" in prompts[0]
+    assert "Do not use Kazakh" in prompts[0]
