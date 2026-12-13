@@ -884,8 +884,8 @@ def _menu_topic_doc(number: str):
 
 def _menu_topic_reply(doc) -> str:
     """Send the knowledge-base summary for a menu topic, without calling the model."""
-    summary = " ".join((doc.menu_summary or "").split())
-    if not summary:
+    summary = " ".join((doc.menu_summary or "").split()).lstrip(">| ").strip()
+    if len(summary) < 4:
         summary = " ".join(doc.body.split())[:700]
     reply = f"📌 {doc.title}\n\n{summary}"
     source = (doc.source_url or doc.source_label or "").strip()

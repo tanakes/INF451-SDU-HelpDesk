@@ -58,10 +58,13 @@ def _parse_front_matter(text: str):
 
 
 def _simple_yaml(text: str) -> dict:
-    """Tiny YAML subset parser for scalar values and lists."""
+    """Tiny YAML subset parser for scalar values, lists and block scalars."""
     result: dict = {}
-    current_key = None
-    current_list: List[str] = []
+    key = None
+    block_style = None
+    block_lines: List[str] = []
+    list_key = None
+    list_items: List[str] = []
 
     def _parse_inline_list(value: str):
         v = value.strip()
@@ -77,31 +80,60 @@ def _simple_yaml(text: str) -> dict:
                 items.append(p)
         return items
 
-    for line in text.splitlines():
-        if not line.strip() or line.strip().startswith("#"):
+    def _flush_list():
+        nonlocal list_key, list_items
+        if list_key is not None and list_items:
+            result[list_key] = list_items
+        list_key = None
+        list_items = []
+
+    def _flush_block():
+        nonlocal key, block_style, block_lines
+        if key is not None and block_style is not None:
+            indents = [len(ln) - len(ln.lstrip(" ")) for ln in block_lines if ln.strip()]
+            cut = min(indents) if indents else 0
+            trimmed = [ln[cut:] if ln.strip() else "" for ln in block_lines]
+            if block_style == "|":
+                result[key] = "\n".join(trimmed).strip()
+            else:
+                result[key] = " ".join(part.strip() for part in trimmed).strip()
+        key = None
+        block_style = None
+        block_lines = []
+
+    for raw in text.splitlines():
+        if key is not None and block_style is not None:
+            if not raw.strip() or raw.startswith((" ", "\t")):
+                block_lines.append(raw)
+                continue
+            _flush_block()
+        if not raw.strip() or raw.strip().startswith("#"):
             continue
-        m = re.match(r"^(\w+):\s*(.*)$", line)
+        m = re.match(r"^(\w+):\s*(.*)$", raw)
         if m:
-            if current_key is not None and current_list:
-                result[current_key] = current_list
-                current_list = []
-            current_key = m.group(1)
+            _flush_list()
+            name = m.group(1)
             value = m.group(2).strip()
+            if value in (">", "|", ">-", "|-", ">+", "|+"):
+                key = name
+                block_style = value[0]
+                block_lines = []
+                continue
             if value == "":
-                current_list = []
+                list_key = name
+                list_items = []
                 continue
             inline = _parse_inline_list(value)
             if inline is not None:
-                result[current_key] = inline
-                current_key = None
-                current_list = []
+                result[name] = inline
             else:
-                result[current_key] = value.strip('"').strip("'")
-                current_key = current_key  # keep for possible? no, scalar done
-        elif line.lstrip().startswith("- ") and current_key is not None:
-            current_list.append(line.lstrip()[2:].strip().strip('"').strip("'"))
-    if current_key is not None and current_list:
-        result[current_key] = current_list
+                result[name] = value.strip('"').strip("'")
+            continue
+        if raw.lstrip().startswith("- ") and list_key is not None:
+            list_items.append(raw.lstrip()[2:].strip().strip('"').strip("'"))
+            continue
+    _flush_block()
+    _flush_list()
     return result
 
 
