@@ -1,0 +1,17 @@
+name: Keep the demo service awake
+
+on:
+  schedule:
+    # Render free instances sleep after 15 idle minutes. A 10 minute ping keeps
+    # the bot answering without a cold start during the usability sessions.
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping health endpoint
+        run: |
+          curl --fail --silent --show-error --max-time 60 \
+            https://inf451-sdu-helpdesk.onrender.com/health

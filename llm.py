@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import json
 import re
+import time
 
 import httpx
 
@@ -439,13 +440,13 @@ def _sanitize_telegram(text: str) -> str:
     return text.strip()
 
 
-async def _complete(api_key: str, payload: dict) -> str:
+async def _complete(api_key: str, payload: dict, timeout: float = 35.0) -> str:
     """Send one chat-completions request and return the assistant text."""
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
-    async with httpx.AsyncClient(timeout=120) as client:
+    async with httpx.AsyncClient(timeout=timeout) as client:
         resp = await client.post(
             f"{NVIDIA_BASE_URL}/chat/completions",
             headers=headers,
@@ -527,6 +528,36 @@ async def _translate_kazakh(api_key: str, model_name: str, english_text: str, te
     return kazakh_normalize(text)
 
 
+_CACHE: dict[str, tuple[float, str]] = {}
+_CACHE_TTL = 30 * 60
+_CACHE_MAX = 200
+
+
+def _cache_key(message: str, profile: dict | None, docs) -> str:
+    normalized = " ".join((message or "").lower().split())
+    profile_part = "|".join(str((profile or {}).get(key, "")) for key in ("degree", "major", "year"))
+    paths = ",".join(getattr(doc, "path", "") for doc in (docs or []))
+    return f"{normalized}##{profile_part}##{paths}"
+
+
+def _cache_get(key: str) -> str | None:
+    item = _CACHE.get(key)
+    if not item:
+        return None
+    saved_at, text = item
+    if time.time() - saved_at > _CACHE_TTL:
+        _CACHE.pop(key, None)
+        return None
+    return text
+
+
+def _cache_put(key: str, text: str) -> None:
+    if len(_CACHE) >= _CACHE_MAX:
+        oldest = min(_CACHE.items(), key=lambda item: item[1][0])[0]
+        _CACHE.pop(oldest, None)
+    _CACHE[key] = (time.time(), text)
+
+
 async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MODEL, profile: dict | None = None) -> str:
     if not api_key:
         return "I'm temporarily unable to answer. No AI API key is configured. Please contact the SSC in Block B."
@@ -548,6 +579,11 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
                 fixed = f"{fixed}\n\nSource: {_display_source(docs[0])}"
             return fixed
 
+    cache_key = _cache_key(student_message, profile, docs)
+    cached = _cache_get(cache_key)
+    if cached:
+        return cached
+
     system_prompt = SYSTEM_PROMPT
     question = (
         f"{profile_context}\n\n{context}\n\nStudent question: {student_message}\n\n"
@@ -565,17 +601,18 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
         "model": model_name,
         "messages": messages,
         "temperature": 0.3,
-        "max_tokens": 4000,
+        "max_tokens": 900,
         "reasoning": {"effort": "low"},
     }
 
     try:
-        text = await _complete(api_key, payload)
+        text = await _complete(api_key, payload, timeout=30.0)
         if not text:
-            # Small models sometimes answer with reasoning only; ask once more.
+            # Small models sometimes answer with reasoning only; ask once more cheaply.
             retry_payload = {k: v for k, v in payload.items() if k != "reasoning"}
             retry_payload["temperature"] = 0.4
-            text = await _complete(api_key, retry_payload)
+            retry_payload["max_tokens"] = 500
+            text = await _complete(api_key, retry_payload, timeout=25.0)
         if not text:
             print(f"LLM_EMPTY_REPLY lang={lang}")
             return fallback_for(lang, docs, profile)
@@ -645,7 +682,13 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
                     uniq_sources.append(sline)
             text = "\n".join(other_lines).strip() + "\n\n" + "\n".join(uniq_sources).strip()
         text = _sanitize_telegram(text)
-        return text.strip()
+        text = text.strip()
+        if text:
+            _cache_put(cache_key, text)
+        return text
+    except httpx.TimeoutException:
+        print(f"LLM_TIMEOUT lang={lang}")
+        return fallback_for(lang, docs, profile)
     except httpx.HTTPStatusError as exc:
         return f"I'm temporarily unable to answer (API error {exc.response.status_code}). Please contact the SSC in Block B or try again later."
     except Exception as exc:  # pragma: no cover - runtime safety

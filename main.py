@@ -88,7 +88,7 @@ STAFF_GROUP_CHAT_ID = os.environ.get("STAFF_GROUP_CHAT_ID", "")
 BOT_USERNAME = os.environ.get("BOT_USERNAME", "rnd_sdu_help_desk_bot").lstrip("@")
 NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")
 PORT = int(os.environ.get("PORT", "8000"))
-PUBLIC_BASE_URL = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/") or "https://sdu-helpdesk-bot.onrender.com"
+PUBLIC_BASE_URL = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/") or "https://inf451-sdu-helpdesk.onrender.com"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 TELEGRAM_API = "https://api.telegram.org/bot{token}/{method}"
@@ -2042,20 +2042,7 @@ def _process_webhook(data: dict) -> Response:
             _save_session_transcript(session_id, sender, text, reply)
             return Response(status_code=200)
 
-        # US-12: Handle /ratings reset confirmation (yes/no)
-        state = get_user_state(chat_id)
-        awaiting_reset = state.get("awaiting_ratings_reset_confirm")
-        print(f"DEBUG ratings reset: chat_id={chat_id}, text={text!r}, awaiting_reset={awaiting_reset}")
-        if awaiting_reset:
-            confirm = text.strip().lower()
-            if confirm == "yes":
-                if _use_db:
-                    try:
-                        _db_exec("DELETE FROM ratings")
-                    except Exception as exc:
-                        reply = f"❌ Failed to clear ratings: {exc}"
-                        result = _send_message(chat_id, reply)
-                        _save_session_transcript(session_id, sender, text, reply)
+        # US-12: /ratings reset uses an explicit "confirm" argument, handled above.
 
         # в”Ђв”Ђ US-04: Document dispatch commands в”Ђв”Ђ
         # Handle requests for specific documents like "send me the campus map"

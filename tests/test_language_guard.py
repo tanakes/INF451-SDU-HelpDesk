@@ -112,7 +112,7 @@ def test_unlisted_kazakh_question_has_no_fixed_answer():
 async def test_kazakh_question_is_answered_in_english_then_translated(monkeypatch):
     calls = []
 
-    async def fake_complete(api_key, payload):
+    async def fake_complete(api_key, payload, timeout=35.0):
         calls.append(payload)
         return GOOD_REPLY if is_translate_call(payload) else ENGLISH_ANSWER
 
@@ -133,7 +133,7 @@ async def test_kazakh_question_is_answered_in_english_then_translated(monkeypatc
 async def test_empty_reply_is_retried(monkeypatch):
     calls = []
 
-    async def fake_complete(api_key, payload):
+    async def fake_complete(api_key, payload, timeout=35.0):
         calls.append(payload)
         if is_translate_call(payload):
             return GOOD_REPLY
@@ -149,7 +149,7 @@ async def test_empty_reply_is_retried(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_empty_reply_twice_gives_kazakh_fallback(monkeypatch):
-    async def fake_complete(api_key, payload):
+    async def fake_complete(api_key, payload, timeout=35.0):
         return ""
 
     monkeypatch.setattr(llm, "_complete", fake_complete)
@@ -164,7 +164,7 @@ async def test_empty_reply_twice_gives_kazakh_fallback(monkeypatch):
 async def test_bad_translation_is_retried_once(monkeypatch):
     calls = []
 
-    async def fake_complete(api_key, payload):
+    async def fake_complete(api_key, payload, timeout=35.0):
         calls.append(payload)
         if not is_translate_call(payload):
             return ENGLISH_ANSWER
@@ -181,7 +181,7 @@ async def test_bad_translation_is_retried_once(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_bad_translation_twice_uses_fallback(monkeypatch):
-    async def fake_complete(api_key, payload):
+    async def fake_complete(api_key, payload, timeout=35.0):
         return REPORTED_BAD_REPLY if is_translate_call(payload) else ENGLISH_ANSWER
 
     monkeypatch.setattr(llm, "_complete", fake_complete)
@@ -195,7 +195,7 @@ async def test_bad_translation_twice_uses_fallback(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_russian_reply_is_not_guarded(monkeypatch):
-    async def fake_complete(api_key, payload):
+    async def fake_complete(api_key, payload, timeout=35.0):
         return "Здравствуйте! Транскрипт можно получить в Registrar Office."
 
     monkeypatch.setattr(llm, "_complete", fake_complete)
@@ -249,7 +249,7 @@ async def test_greeting_skips_the_model(monkeypatch):
 async def test_english_question_gets_english_repair(monkeypatch):
     calls = []
 
-    async def fake_complete(api_key, payload):
+    async def fake_complete(api_key, payload, timeout=35.0):
         calls.append(payload)
         if len(calls) == 1:
             return "Сәлеметсіз бе! Транскрипт алу үшін SSC-ке барыңыз."

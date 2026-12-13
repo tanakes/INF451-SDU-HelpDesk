@@ -17,13 +17,16 @@ class FakeKBDoc:
 def reset_runtime_caches():
     """Keep process-level caches from leaking between isolated tests."""
     import db
+    import llm
     import main
 
     main._clear_timezone_cache()
+    llm._CACHE.clear()
     db._reset_connection()
     yield
     db._reset_connection()
     main._clear_timezone_cache()
+    llm._CACHE.clear()
 
 
 @pytest.fixture
