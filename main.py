@@ -31,6 +31,7 @@ from fastapi.responses import FileResponse
 import httpx
 
 import academic_calendar
+import knowledge_base
 from llm import answer
 from knowledge_base import (
     find_relevant_docs,
@@ -865,6 +866,34 @@ MENU_MESSAGE = (
     "Ask your question in Kazakh, Russian, or English."
 )
 
+MENU_TOPICS = {
+    "1": "Tuition Fees",
+    "2": "Course Add/Drop",
+    "3": "Dormitory",
+    "4": "Transcripts",
+}
+
+
+def _menu_topic_doc(number: str):
+    """Return the knowledge-base document that belongs to a menu number."""
+    for doc in knowledge_base.DOCS:
+        if doc.menu_number is not None and str(doc.menu_number) == number:
+            return doc
+    return None
+
+
+def _menu_topic_reply(doc) -> str:
+    """Send the knowledge-base summary for a menu topic, without calling the model."""
+    summary = " ".join((doc.menu_summary or "").split())
+    if not summary:
+        summary = " ".join(doc.body.split())[:700]
+    reply = f"📌 {doc.title}\n\n{summary}"
+    source = (doc.source_url or doc.source_label or "").strip()
+    if source:
+        reply += f"\n\nSource: {source}"
+    reply += "\n\nAsk a follow-up question, or type /advisor to reach a human advisor."
+    return reply
+
 HELP_MESSAGE = (
     "🆘 SDU Help Desk Bot Commands:\n\n"
     "/start - Start the bot and show welcome menu\n"
@@ -1209,6 +1238,25 @@ def _process_webhook(data: dict) -> Response:
                 log_query(now, "Other / Not covered", "English", "answered", escalation_context[:160])
                 return Response(status_code=200)
             clear_user_state(chat_id)
+
+        # US-02: a bare menu number opens that topic instead of reaching the model.
+        menu_choice = lower.strip().rstrip(".").strip()
+        if not text.startswith("/") and menu_choice in MENU_TOPICS:
+            topic_doc = _menu_topic_doc(menu_choice)
+            if topic_doc is not None:
+                reply = _menu_topic_reply(topic_doc)
+                result = _send_message(chat_id, reply)
+                if not result["success"]:
+                    print(f"SEND_FAILED: {result['error']}")
+                _save_session_transcript(session_id, sender, text, reply)
+                log_query(
+                    now,
+                    MENU_TOPICS[menu_choice].capitalize(),
+                    "English",
+                    "answered",
+                    f"Menu choice {menu_choice}",
+                )
+                return Response(status_code=200)
 
         if lower in ("advisor", "ticket", "human", "escalate"):
             set_user_state(chat_id, {"awaiting_advisor_question": True})
@@ -2090,8 +2138,11 @@ def _process_webhook(data: dict) -> Response:
         # Handle source citation — use actual source_label from KB docs
         import re as _re
         if kb_docs:
-            # Remove any existing Source: lines and standalone "Student Community Guide"
-            reply = _re.sub(r"(?m)^\s*Source:\s*.+$", "", reply, flags=_re.IGNORECASE)
+            # Remove any existing source lines (the handler adds exactly one below)
+            reply = _re.sub(r"(?mi)^\s*Source:\s*.+$", "", reply)
+            reply = _re.sub(r"(?mi)^\s*Official source:\s*.+$", "", reply)
+            reply = _re.sub(r"(?mi)^\s*Официальный источник:\s*.+$", "", reply)
+            reply = _re.sub(r"(?mi)^\s*Ресми дереккөз:\s*.+$", "", reply)
             reply = _re.sub(r"(?m)^\s*📖\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
             reply = _re.sub(r"(?m)^\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
             # Determine the source label from KB docs
@@ -2114,7 +2165,10 @@ def _process_webhook(data: dict) -> Response:
             reply = reply.rstrip() + f"\n\nSource: {source_labels_str}"
         else:
             # No KB docs found — remove any source references
-            reply = _re.sub(r"(?m)^\s*Source:\s*.+$", "", reply, flags=_re.IGNORECASE)
+            reply = _re.sub(r"(?mi)^\s*Source:\s*.+$", "", reply)
+            reply = _re.sub(r"(?mi)^\s*Official source:\s*.+$", "", reply)
+            reply = _re.sub(r"(?mi)^\s*Официальный источник:\s*.+$", "", reply)
+            reply = _re.sub(r"(?mi)^\s*Ресми дереккөз:\s*.+$", "", reply)
             reply = _re.sub(r"(?m)^\s*📖\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
             reply = _re.sub(r"(?m)^\s*Student Community Guide\s*$", "", reply, flags=_re.IGNORECASE)
             reply = reply.rstrip()

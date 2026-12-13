@@ -216,12 +216,11 @@ def kazakh_fallback(docs, profile: dict | None = None) -> str:
 
 
 def english_fallback(docs) -> str:
+    # The citation is added once by the webhook handler, so no source line here.
     lines = [
         "Sorry, I could not prepare a reliable answer to that question.",
         "The Student Support Center (SSC) in Block B can help, or type /advisor to reach an advisor.",
     ]
-    if docs:
-        lines.append(f"Official source: {_display_source(docs[0])}")
     return "\n\n".join(lines)
 
 
@@ -230,8 +229,6 @@ def russian_fallback(docs) -> str:
         "Извините, не удалось подготовить надёжный ответ на этот вопрос.",
         "Обратитесь в Student Support Center (SSC) в Block B или напишите /advisor, чтобы связаться с куратором.",
     ]
-    if docs:
-        lines.append(f"Официальный источник: {_display_source(docs[0])}")
     return "\n\n".join(lines)
 
 
