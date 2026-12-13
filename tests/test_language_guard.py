@@ -276,3 +276,15 @@ def test_reply_in_another_script_is_rejected():
         "the reply contains text in another script"
     ]
     assert llm.kazakh_issues("Жауап дайын. 军事服务") == ["text in another script"]
+
+
+def test_russian_reply_written_in_kazakh_is_rejected():
+    reply = "Сәлеметсіз бе! Жауап үшін сізге қажет."
+
+    assert llm.language_issues("ru", reply) == ["the reply is in Kazakh, not Russian"]
+
+
+def test_clean_russian_reply_passes():
+    reply = "Справка готова в течение 48 часов. Обратитесь в SSC в Block B."
+
+    assert llm.language_issues("ru", reply) == []

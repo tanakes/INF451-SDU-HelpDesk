@@ -68,6 +68,19 @@ RUSSIAN_WORDS = (
     "почему",
     "который",
 )
+KAZAKH_WORDS = (
+    "үшін",
+    "қажет",
+    "сұрақ",
+    "жауап",
+    "сіз",
+    "біз",
+    "арқылы",
+    "туралы",
+    "сияқты",
+    "мүмкін",
+)
+
 WORD_RE = re.compile(r"[A-Za-zА-Яа-яӘәҒғҚқҢңӨөҰұҮүҺһІіЁё]+")
 FOREIGN_SCRIPT_RE = re.compile(
     r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\u0600-\u06ff\u0e00-\u0e7f]"
@@ -262,8 +275,13 @@ def language_issues(lang: str, text: str) -> list[str]:
     latin = len(re.findall(r"[A-Za-z]", text))
     if lang == "en" and cyrillic > latin:
         return ["the reply is not in English"]
-    if lang == "ru" and cyrillic == 0:
-        return ["the reply is not in Russian"]
+    if lang == "ru":
+        if cyrillic == 0:
+            return ["the reply is not in Russian"]
+        if any(ch in KAZAKH_LETTERS for ch in text):
+            return ["the reply is in Kazakh, not Russian"]
+        if sum(1 for word in KAZAKH_WORDS if word in text.lower()) >= 3:
+            return ["the reply is in Kazakh, not Russian"]
     return []
 
 
