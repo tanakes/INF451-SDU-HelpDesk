@@ -18,7 +18,7 @@ def test_folded_summary_is_joined_into_one_line():
         "SDU Student House offers on-campus accommodation "
         "in separate boys' and girls' buildings."
     )
-    assert fm["menu_number"] == "3"
+    assert fm["menu_number"] == 3
     assert fm["source_url"] == "https://sdu.edu.kz/en/accomodation/"
 
 

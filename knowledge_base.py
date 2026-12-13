@@ -127,7 +127,12 @@ def _simple_yaml(text: str) -> dict:
             if inline is not None:
                 result[name] = inline
             else:
-                result[name] = value.strip('"').strip("'")
+                scalar = value.strip('"').strip("'")
+                # Match PyYAML: a bare integer is an int, not a string.
+                if re.fullmatch(r"-?\d+", scalar):
+                    result[name] = int(scalar)
+                else:
+                    result[name] = scalar
             continue
         if raw.lstrip().startswith("- ") and list_key is not None:
             list_items.append(raw.lstrip()[2:].strip().strip('"').strip("'"))
