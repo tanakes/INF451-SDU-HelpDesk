@@ -520,7 +520,8 @@ async def _translate_kazakh(api_key: str, model_name: str, english_text: str, te
             {"role": "user", "content": english_text},
         ],
         "temperature": temperature,
-        "max_tokens": 2000,
+        "max_tokens": 900,
+        "reasoning": {"effort": "none"},
     }
     text = await _complete(api_key, payload)
     if not text:
@@ -601,17 +602,16 @@ async def answer(student_message: str, api_key: str, model_name: str = NVIDIA_MO
         "model": model_name,
         "messages": messages,
         "temperature": 0.3,
-        "max_tokens": 900,
-        "reasoning": {"effort": "low"},
+        "max_tokens": 700,
+        "reasoning": {"effort": "none"},
     }
 
     try:
-        text = await _complete(api_key, payload, timeout=30.0)
+        text = await _complete(api_key, payload, timeout=20.0)
         if not text:
-            # Small models sometimes answer with reasoning only; ask once more cheaply.
-            retry_payload = {k: v for k, v in payload.items() if k != "reasoning"}
+            # Empty content usually means the model spent the budget on reasoning.
+            retry_payload = dict(payload, max_tokens=2000, reasoning={"effort": "low"})
             retry_payload["temperature"] = 0.4
-            retry_payload["max_tokens"] = 500
             text = await _complete(api_key, retry_payload, timeout=25.0)
         if not text:
             print(f"LLM_EMPTY_REPLY lang={lang}")

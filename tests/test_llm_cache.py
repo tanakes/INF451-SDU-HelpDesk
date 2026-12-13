@@ -73,5 +73,5 @@ async def test_payload_keeps_the_token_budget_small(monkeypatch):
 
     await llm.answer("Where is the library?", "test-key")
 
-    assert seen[0][0] == 900
-    assert seen[0][1] == 30.0
+    assert seen[0][0] == 700
+    assert seen[0][1] == 20.0
