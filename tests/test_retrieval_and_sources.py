@@ -47,3 +47,11 @@ def test_plain_source_line_is_removed():
     cleaned = re.sub(main.SOURCE_LINE_PATTERN, "", text).strip()
 
     assert "Source:" not in cleaned
+
+
+def test_kb_paths_must_stay_inside_the_knowledge_base():
+    inside = knowledge_base.resolve_kb_path("dormitory/dormitory.md")
+    outside = knowledge_base.resolve_kb_path("../../main.py")
+
+    assert main._kb_path_is_safe(inside)
+    assert not main._kb_path_is_safe(outside)

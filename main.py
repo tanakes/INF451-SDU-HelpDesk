@@ -947,6 +947,13 @@ def _doc_by_suffix(suffix: str):
     return None
 
 
+def _kb_path_is_safe(abs_path: str) -> bool:
+    """True only when the resolved path stays inside knowledge_base/."""
+    base = os.path.abspath(knowledge_base.KB_DIR)
+    target = os.path.abspath(abs_path)
+    return target == base or target.startswith(base + os.sep)
+
+
 def _looks_like_profile_statement(text: str) -> bool:
     """True for a short self-description, false for a question about a course."""
     lower = " ".join((text or "").lower().split())
@@ -1497,6 +1504,11 @@ def _process_webhook(data: dict) -> Response:
             if rel_path.lower().startswith("/kb_edit"):
                 rel_path = rel_path[len("/kb_edit"):].strip()
             abs_path = resolve_kb_path(rel_path)
+            if not _kb_path_is_safe(abs_path):
+                reply = "❌ Path must be inside knowledge_base/."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/kb_edit", reply)
+                return Response(status_code=200)
             if not os.path.exists(abs_path):
                 reply = f"KB document not found: {rel_path}\nUse /kb_list to see available documents."
                 _send_message(chat_id, reply)
@@ -1698,6 +1710,11 @@ def _process_webhook(data: dict) -> Response:
                 return Response(status_code=200)
             rel_path = parts[1].strip()
             abs_path = resolve_kb_path(rel_path)
+            if not _kb_path_is_safe(abs_path):
+                reply = "❌ Path must be inside knowledge_base/."
+                _send_message(chat_id, reply)
+                _save_session_transcript(session_id, sender, "/kb_read", reply)
+                return Response(status_code=200)
             if not os.path.exists(abs_path):
                 reply = f"KB document not found: {rel_path}"
                 _send_message(chat_id, reply)
