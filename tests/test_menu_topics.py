@@ -8,7 +8,7 @@ import main
 
 
 class TopicDoc:
-    def __init__(self, number, title, summary, source_url):
+    def __init__(self, number, title, summary, source_url, path="knowledge_base/dormitory/dormitory.md"):
         self.menu_number = number
         self.title = title
         self.menu_summary = summary
@@ -17,7 +17,7 @@ class TopicDoc:
         self.source_label = None
         self.body = summary
         self.category = "dormitory"
-        self.path = "knowledge_base/dormitory/dormitory.md"
+        self.path = path
 
 
 @pytest.fixture()
@@ -37,6 +37,20 @@ def client_with_docs(isolated_db, monkeypatch):
             "Dormitory",
             "SDU Student House has separate boys' and girls' buildings.",
             "https://sdu.edu.kz/en/accomodation/",
+        ),
+        TopicDoc(
+            None,
+            "Dormitory - Boys' House",
+            "The Boys' Dormitory is in two buildings, 20 rooms per floor.",
+            "https://sdu.edu.kz/en/accomodation/boys-house/",
+            path="knowledge_base/dormitory/boys_dormitory.md",
+        ),
+        TopicDoc(
+            None,
+            "Dormitory - Girls' House",
+            "The Girls' Dormitory is in two buildings, 20 rooms per floor.",
+            "https://sdu.edu.kz/en/accomodation/girls-house/",
+            path="knowledge_base/dormitory/girls_dormitory.md",
         ),
     ]
     sent = []
@@ -100,3 +114,21 @@ def test_unrelated_number_still_goes_to_the_model(client_with_docs):
 
     assert called == ["9"]
     assert sent[-1][1] == "model answer"
+
+
+def test_boys_dormitory_phrase_answers_from_the_boys_document(client_with_docs):
+    client, sent, called = client_with_docs
+    post_text(client, "boys dormitory")
+
+    assert called == []
+    assert "Boys' House" in sent[-1][1]
+    assert "20 rooms per floor" in sent[-1][1]
+    assert sent[-1][1].rstrip().endswith("https://sdu.edu.kz/en/accomodation/boys-house/")
+
+
+def test_girls_house_phrase_answers_from_the_girls_document(client_with_docs):
+    client, sent, called = client_with_docs
+    post_text(client, "Tell me about the girls house")
+
+    assert called == []
+    assert "Girls' House" in sent[-1][1]

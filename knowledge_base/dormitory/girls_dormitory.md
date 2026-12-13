@@ -1,6 +1,16 @@
 ---
 category: dormitory
 subtopic: girls
+menu_title: "Dormitory - Girls' House"
+menu_summary: >
+  The Girls' Dormitory occupies two buildings (3 and 4 floors) in the SDU
+  Student House, with 20 rooms and 4 places per room on each floor. Hours
+  are 6:00 to 22:00 with lights-off at 23:00. Required documents are
+  2 photos (3x4), a copy of Medical Form 086, a copy of the national ID
+  and a copy of the payment invoice. Head of Girls' Dormitory: Aruzhan
+  Zhanibek, dormservicegirls@sdu.edu.kz, +7 702 958 7911. Reception:
+  +7 775 529 2726.
+keywords: ["girls dormitory", "girls' dormitory", "girl dormitory", "dormitory girls", "girls house", "female dormitory", "общежитие для девушек", "қыздар жатақханасы"]
 source_url: https://sdu.edu.kz/en/accomodation/girls-house/
 last_verified: 2026-10-03
 language: en

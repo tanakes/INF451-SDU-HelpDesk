@@ -882,6 +882,29 @@ def _menu_topic_doc(number: str):
     return None
 
 
+TOPIC_DOC_PATTERNS = (
+    (
+        ("boys dormitory", "boys' dormitory", "boy dormitory", "dormitory boys",
+         "boys house", "male dormitory"),
+        "dormitory/boys_dormitory.md",
+    ),
+    (
+        ("girls dormitory", "girls' dormitory", "girl dormitory", "dormitory girls",
+         "girls house", "female dormitory"),
+        "dormitory/girls_dormitory.md",
+    ),
+)
+
+
+def _doc_by_suffix(suffix: str):
+    """Find a knowledge-base document by the end of its relative path."""
+    want = suffix.replace("\\", "/").lower()
+    for doc in knowledge_base.DOCS:
+        if doc.path.replace("\\", "/").lower().endswith(want):
+            return doc
+    return None
+
+
 def _menu_topic_reply(doc) -> str:
     """Send the knowledge-base summary for a menu topic, without calling the model."""
     summary = " ".join((doc.menu_summary or "").split()).lstrip(">| ").strip()
@@ -1257,6 +1280,20 @@ def _process_webhook(data: dict) -> Response:
                     f"Menu choice {menu_choice}",
                 )
                 return Response(status_code=200)
+
+        # Building-specific dormitory questions answer from the matching document.
+        if not text.startswith("/"):
+            for patterns, suffix in TOPIC_DOC_PATTERNS:
+                if any(pattern in lower for pattern in patterns):
+                    topic_doc = _doc_by_suffix(suffix)
+                    if topic_doc is not None:
+                        reply = _menu_topic_reply(topic_doc)
+                        result = _send_message(chat_id, reply)
+                        if not result["success"]:
+                            print(f"SEND_FAILED: {result['error']}")
+                        _save_session_transcript(session_id, sender, text, reply)
+                        log_query(now, "Dormitory", "English", "answered", text[:160])
+                        return Response(status_code=200)
 
         if lower in ("advisor", "ticket", "human", "escalate"):
             set_user_state(chat_id, {"awaiting_advisor_question": True})
