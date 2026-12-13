@@ -6,8 +6,8 @@ keywords: ["3", "dorm", "dormitory", "student house", "hostel", "housing", "об
 menu_summary: >
   SDU Student House offers on-campus accommodation for both male and
   female students in separate boys' and girls' buildings, each with 20
-  rooms (4 student places per room) per floor. Working hours are from
-  6:00 am to 22:00 pm with lights-off at 23:00. Required documents
+  rooms (4 student places per room) per floor. Opening hours are 6:00 to
+  22:00 with lights-off at 23:00. Required documents
   (same for both): photos, medical certificate, ID copy, and payment
   invoice. Ask "boys dormitory" or "girls dormitory" for
   building-specific contacts and details.
