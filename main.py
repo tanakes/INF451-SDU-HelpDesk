@@ -1204,6 +1204,63 @@ _CAMPUS_HALLS = {
 }
 _CABINET_TO_HALL = {v["cabinet"]: k for k, v in _CAMPUS_HALLS.items()}
 
+_KNOWN_BLOCKS = {"a", "b", "c", "d", "e", "i"}
+_PLACE_QUALIFIER_STOPWORDS = {
+    "the", "a", "an", "main", "campus", "university", "sdu", "this", "that", "our", "your",
+}
+_LOCATION_HINTS = (
+    "where", "location", "located", "find", "get to", "navigate", "map", "direction",
+    "где", "қайда", "как найти", "орналасқан", "локац",
+)
+
+_CANTEEN_ANSWER = (
+    "📍 Canteen on campus\n\n"
+    "The campus guide lists one canteen: the Red Canteen in Block E, next to Bochka D1 (E117) / D2 (E221).\n\n"
+    "If you are looking for it on the campus map, find Block E and look for the red serving area next to cabinet D1 or D2.\n\n"
+    "For exact navigation, check the SDU campus map or ask the Student Service Center (SSC) in Block B (1st floor).\n\n"
+    "Source: Student Community Guide"
+)
+
+
+def _canteen_qualifier(text: str) -> str | None:
+    """Return the word attached to 'canteen' ('H canteen' -> 'h', 'red canteen' -> 'red')."""
+    for pattern in (r"\b([a-z]{1,3})\s+canteen\b", r"\bcanteen\s+([a-z])\b"):
+        match = re.search(pattern, text)
+        if match:
+            return match.group(1)
+    return None
+
+
+def _looks_like_location_question(text: str) -> bool:
+    return any(hint in text for hint in _LOCATION_HINTS)
+
+
+def _unknown_campus_place(text: str) -> tuple[str, str] | None:
+    """Name a specific place the campus guide does not list, plus the closest documented match."""
+    qualifier = _canteen_qualifier(text)
+    if (
+        qualifier
+        and qualifier != "red"
+        and qualifier not in _PLACE_QUALIFIER_STOPWORDS
+    ):
+        label = f"{qualifier.upper()} canteen" if len(qualifier) == 1 else f"{qualifier.title()} canteen"
+        return (
+            label,
+            "one canteen, the Red Canteen in Block E, next to Bochka D1 (E117) / D2 (E221)",
+        )
+
+    for match in re.finditer(r"\bblock\s+([a-z])\b|\b([a-z])\s+block\b", text):
+        letter = match.group(1) or match.group(2)
+        if letter not in _KNOWN_BLOCKS:
+            return (
+                f"Block {letter.upper()}",
+                "blocks A, B, C, D, E and I. The SSC and Registrar are in Block B (1st floor), "
+                "and the Advisor Desk is in Block D, next to Bochka C1/C2 (D113/D214)",
+            )
+
+    return None
+
+
 
 def _build_location_answer_if_known(text: str, kb_docs: list) -> str | None:
     """Return a deterministic, grounded campus-location answer for known places/codes."""
@@ -1278,6 +1335,25 @@ def _build_location_answer_if_known(text: str, kb_docs: list) -> str | None:
             "Source: Student Community Guide",
         ]
         return "\n".join(lines).strip()
+
+    # A specific place that is not documented must not be silently replaced by a similar one.
+    unknown = _unknown_campus_place(t)
+    if unknown and ("canteen" in t or _looks_like_location_question(t)):
+        label, hint = unknown
+        lines = [
+            f'❓ I did not find "{label}" in the available campus information.',
+            "",
+            f"The campus guide lists {hint}.",
+            "",
+            "Did you mean that place? If you meant a different place, check the SDU campus map or ask the Student Service Center (SSC) in Block B (1st floor) or the Advisor Desk in Block D.",
+            "",
+            "Source: Student Community Guide",
+        ]
+        return "\n".join(lines).strip()
+
+    # Canteen questions: only the Red Canteen is documented.
+    if "canteen" in t and _looks_like_location_question(t):
+        return _CANTEEN_ANSWER
 
     return None
 

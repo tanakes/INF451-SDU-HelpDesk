@@ -103,6 +103,37 @@ def test_wifi_zone_variants(campus_kb_docs):
         assert "Wi-Fi Zone" in answer
 
 
+# --- Unknown places must not be silently replaced ---
+
+def test_unknown_canteen_is_named_and_red_canteen_suggested(campus_kb_docs):
+    answer = _build_location_answer_if_known("where H canteen?", campus_kb_docs)
+    assert answer is not None
+    assert 'I did not find "H canteen"' in answer
+    assert "Red Canteen" in answer
+    assert "Did you mean" in answer
+
+
+def test_known_red_canteen_returns_block_e(campus_kb_docs):
+    answer = _build_location_answer_if_known("where is the red canteen?", campus_kb_docs)
+    assert answer is not None
+    assert "Block E" in answer
+    assert "E117" in answer
+
+
+def test_generic_canteen_says_only_one_is_documented(campus_kb_docs):
+    answer = _build_location_answer_if_known("where is the canteen?", campus_kb_docs)
+    assert answer is not None
+    assert "one canteen" in answer
+    assert "Red Canteen" in answer
+
+
+def test_unknown_block_is_named_and_known_blocks_listed(campus_kb_docs):
+    answer = _build_location_answer_if_known("where is Block H?", campus_kb_docs)
+    assert answer is not None
+    assert 'I did not find "Block H"' in answer
+    assert "blocks A, B, C, D, E and I" in answer
+
+
 # --- No campus doc -> None ---
 
 def test_no_campus_doc_returns_none(no_campus_kb_docs):
