@@ -1009,6 +1009,26 @@ def _kb_path_is_safe(abs_path: str) -> bool:
     return target == base or target.startswith(base + os.sep)
 
 
+def _friendly_utc(value: str | None) -> str:
+    """Turn 2026-12-14T03:20:11Z into 14 Dec 2026, 03:20 UTC for students."""
+    text = (value or "").strip()
+    if not text:
+        return "N/A"
+    try:
+        stamp = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    return stamp.strftime("%d %b %Y, %H:%M UTC")
+
+
+def _remember_answer(chat_id: str, question: str, reply: str) -> None:
+    """Keep the last answer so /rate can attach feedback to it."""
+    state = get_user_state(chat_id)
+    state["last_bot_question"] = question
+    state["last_bot_answer"] = reply
+    set_user_state(chat_id, state)
+
+
 def _looks_like_profile_statement(text: str) -> bool:
     """True for a short self-description, false for a question about a course."""
     lower = " ".join((text or "").lower().split())
@@ -1341,7 +1361,7 @@ def _process_webhook(data: dict) -> Response:
                     f"Degree: {prof.get('degree', 'N/A')}\n"
                     f"Major: {prof.get('major', 'N/A')}\n"
                     f"Year: {prof.get('year', 'N/A')}\n"
-                    f"Updated: {prof.get('updated_at_utc', 'N/A')}\n\n"
+                    f"Updated: {_friendly_utc(prof.get('updated_at_utc'))}\n\n"
                     f"To update, send: 'I am a [degree] [major] student, year [number]'"
                 )
             else:
@@ -1408,6 +1428,7 @@ def _process_webhook(data: dict) -> Response:
                 result = _send_message(chat_id, reply)
                 if not result["success"]:
                     print(f"SEND_FAILED: {result['error']}")
+                _remember_answer(chat_id, text, reply)
                 _save_session_transcript(session_id, sender, text, reply)
                 log_query(
                     now,
@@ -1428,6 +1449,7 @@ def _process_webhook(data: dict) -> Response:
                         result = _send_message(chat_id, reply)
                         if not result["success"]:
                             print(f"SEND_FAILED: {result['error']}")
+                        _remember_answer(chat_id, text, reply)
                         _save_session_transcript(session_id, sender, text, reply)
                         log_query(now, "Dormitory", "English", "answered", text[:160])
                         return Response(status_code=200)
@@ -2252,6 +2274,7 @@ def _process_webhook(data: dict) -> Response:
                 result = _send_message(chat_id, reply)
                 if not result["success"]:
                     print(f"SEND_FAILED: {result['error']}")
+                _remember_answer(chat_id, text, reply)
                 _save_session_transcript(session_id, sender, text, reply)
                 return Response(status_code=200)
 
@@ -2265,6 +2288,7 @@ def _process_webhook(data: dict) -> Response:
                 result = _send_message(chat_id, reply)
                 if not result["success"]:
                     print(f"SEND_FAILED: {result['error']}")
+                _remember_answer(chat_id, text, reply)
                 _save_session_transcript(session_id, sender, text, reply)
                 return Response(status_code=200)
 
@@ -2298,6 +2322,7 @@ def _process_webhook(data: dict) -> Response:
                     reply = f"📎 Here is your document: {resource.get('title', 'Document')}"
                     _send_message(chat_id, reply)
 
+                _remember_answer(chat_id, text, reply)
                 _save_session_transcript(session_id, sender, text, reply if result["success"] else f"Document dispatch failed: {result.get('error', 'unknown')}")
                 return Response(status_code=200)
 
@@ -2404,10 +2429,7 @@ def _process_webhook(data: dict) -> Response:
                     print(f"MAP_DISPATCH_FAILED: {result['error']}")
 
         # Save last Q&A for rating (US-12)
-        state = get_user_state(chat_id)
-        state["last_bot_question"] = text
-        state["last_bot_answer"] = reply
-        set_user_state(chat_id, state)
+        _remember_answer(chat_id, text, reply)
 
         result = _send_message(chat_id, reply)
         if not result["success"]:

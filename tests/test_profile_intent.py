@@ -18,3 +18,9 @@ def test_question_with_year_is_not_a_profile_update():
 def test_long_statement_is_not_a_profile_update():
     text = "I am a 2nd year Bachelor Computer Science student and " + "I need help with many things " * 4
     assert not main._looks_like_profile_statement(text)
+
+
+def test_profile_timestamp_is_written_for_students():
+    assert main._friendly_utc("2026-12-14T03:20:11Z") == "14 Dec 2026, 03:20 UTC"
+    assert main._friendly_utc("") == "N/A"
+    assert main._friendly_utc("not a date") == "not a date"
