@@ -820,6 +820,30 @@ async def static_file(path: str):
 # Message sending helpers
 # ---------------------------------------------------------------------------
 MAX_MESSAGE_CHARS = 4000
+SEND_ATTEMPTS = 3
+SEND_RETRY_DELAY = 0.8
+
+_TRANSIENT_SEND_MARKERS = (
+    "network is unreachable",
+    "network is down",
+    "connection reset",
+    "connection aborted",
+    "timed out",
+    "timeout",
+    "temporary failure",
+    "temporarily unavailable",
+    " 429",
+    " 500",
+    " 502",
+    " 503",
+    " 504",
+)
+
+
+def _is_transient_send_error(error: str) -> bool:
+    """True for failures that are worth another attempt a second later."""
+    text = f" {(error or '').lower()} "
+    return any(marker in text for marker in _TRANSIENT_SEND_MARKERS)
 
 
 def _chunk_text(text: str, limit: int = MAX_MESSAGE_CHARS) -> list[str]:
@@ -857,6 +881,18 @@ def _send_message(chat_id: str | int, text: str) -> dict:
 
 
 def _send_message_chunk(chat_id: str | int, text: str) -> dict:
+    """Send one message, retrying the transient network failures Render hits."""
+    last = {"success": False, "error": "send was not attempted"}
+    for attempt in range(SEND_ATTEMPTS):
+        last = _post_send_message(chat_id, text)
+        if last["success"] or not _is_transient_send_error(last["error"]):
+            return last
+        if attempt + 1 < SEND_ATTEMPTS:
+            time.sleep(SEND_RETRY_DELAY * (attempt + 1))
+    return last
+
+
+def _post_send_message(chat_id: str | int, text: str) -> dict:
     payload = {"chat_id": chat_id, "text": text}
     try:
         resp = httpx.post(
