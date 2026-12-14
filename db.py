@@ -121,7 +121,7 @@ def _get_connection():
     conn = getattr(_THREAD, "conn", None)
     if conn is not None and not getattr(conn, "closed", False):
         return conn
-    conn = _psycopg.connect(DATABASE_URL)
+    conn = _psycopg.connect(DATABASE_URL, connect_timeout=10)
     _THREAD.conn = conn
     return conn
 
@@ -261,7 +261,7 @@ def init_schema() -> None:
         try:
             # One connection with autocommit keeps statement failures isolated
             # without paying a new connection round trip for every DDL call.
-            conn = _psycopg.connect(DATABASE_URL)
+            conn = _psycopg.connect(DATABASE_URL, connect_timeout=10)
             conn.autocommit = True
             with conn.cursor() as cur:
                 for statement in statements:
