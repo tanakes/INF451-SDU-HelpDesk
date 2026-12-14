@@ -257,6 +257,11 @@ async def _startup():
     except Exception as exc:
         print(f"STARTUP WARNING: Failed to start background setup: {exc}")
 
+    try:
+        asyncio.create_task(_webhook_watchdog_loop())
+    except Exception as exc:
+        print(f"STARTUP WARNING: Failed to start webhook watchdog: {exc}")
+
     print(f"STARTUP: ready in {time.monotonic() - started:.1f}s")
 
 
@@ -305,6 +310,56 @@ async def _post_startup_setup() -> None:
         )
     except Exception as exc:
         print(f"STARTUP BG WARNING: Failed to set webhook: {exc}")
+
+
+def _webhook_needs_reset(info: dict) -> bool:
+    """True when Telegram's queue is blocked by an update the host refused.
+
+    Cloudflare sits in front of the Render host and answers some message
+    bodies with 403 before the request reaches this app. Telegram retries that
+    one update for a day, every other update queues behind it, and the bot
+    looks dead while it is actually healthy.
+    """
+    result = info.get("result") or info
+    try:
+        pending = int(result.get("pending_update_count") or 0)
+    except (TypeError, ValueError):
+        return False
+    error = str(result.get("last_error_message") or "")
+    return pending >= 3 and "403" in error
+
+
+async def _webhook_watchdog_loop() -> None:
+    """Drop a blocked update queue so the bot answers again within a minute."""
+    if not BOT_TOKEN:
+        return
+    info_url = TELEGRAM_API.format(token=BOT_TOKEN, method="getWebhookInfo")
+    set_url = TELEGRAM_API.format(token=BOT_TOKEN, method="setWebhook")
+    while True:
+        try:
+            await asyncio.sleep(20)
+            async with httpx.AsyncClient(timeout=20) as client:
+                info = (await client.get(info_url)).json()
+            if not _webhook_needs_reset(info):
+                continue
+            payload = {
+                "url": f"{PUBLIC_BASE_URL}/webhook",
+                "allowed_updates": ["message"],
+                "drop_pending_updates": True,
+            }
+            if WEBHOOK_SECRET:
+                payload["secret_token"] = WEBHOOK_SECRET
+            async with httpx.AsyncClient(timeout=20) as client:
+                response = await client.post(set_url, json=payload)
+            pending = (info.get("result") or {}).get("pending_update_count")
+            print(
+                f"WEBHOOK WATCHDOG: dropped {pending} blocked updates "
+                f"(setWebhook {response.status_code})"
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"WEBHOOK WATCHDOG WARNING: {exc}")
 
 
 # ---------------------------------------------------------------------------
